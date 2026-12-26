@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     DEFAULT_ADMIN_EMAIL: str = "admin@college.edu"
     DEFAULT_ADMIN_FULL_NAME: str = "Portal Administrator"
     DEFAULT_ADMIN_PASSWORD: str = "Admin@Portal2026"
+    DEFAULT_FACULTY_INITIAL_PASSWORD: str = "rgm@123"
 
     # Database Connection Pooling & Timeouts (safe within PostgreSQL max_connections=100)
     DB_POOL_SIZE: int = 10

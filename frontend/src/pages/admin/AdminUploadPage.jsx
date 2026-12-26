@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Download,
   FileSpreadsheet,
+  History,
+  ShieldCheck,
   Upload,
 } from 'lucide-react'
 import { api } from '../../services/api'
@@ -215,6 +217,88 @@ export default function AdminUploadPage() {
   const [batchNotice, setBatchNotice] = useState('')
   const [batchResult, setBatchResult] = useState(null)
 
+  // Complete Team Data Import state
+  const [teamFile, setTeamFile] = useState(null)
+  const [teamLoading, setTeamLoading] = useState(false)
+  const [teamError, setTeamError] = useState('')
+  const [teamNotice, setTeamNotice] = useState('')
+  const [teamResult, setTeamResult] = useState(null)
+
+  // Import History state
+  const [importHistory, setImportHistory] = useState([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+
+  const loadImportHistory = useCallback(async () => {
+    setHistoryLoading(true)
+    try {
+      const logs = await api.getImportHistory(25)
+      setImportHistory(Array.isArray(logs) ? logs : [])
+    } catch {
+      // keep silent if logs fail
+    } finally {
+      setHistoryLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadImportHistory()
+  }, [loadImportHistory])
+
+  const handleTeamImport = async (dryRun) => {
+    setTeamError('')
+    setTeamNotice('')
+    if (!teamFile) {
+      setTeamError('Please select a Complete Team Details (.xlsx or .csv) file.')
+      return
+    }
+    setTeamLoading(true)
+    try {
+      const res = await api.importCompleteTeams(teamFile, dryRun)
+      setTeamResult(res)
+      if (!dryRun) {
+        setTeamNotice(
+          `Team import committed: ${res.imported_teams_count} team(s) and ${res.imported_members_count} member(s) imported.`
+        )
+        setTeamFile(null)
+        await loadImportHistory()
+      }
+    } catch (err) {
+      setTeamError(err.message || 'Team import failed.')
+    } finally {
+      setTeamLoading(false)
+    }
+  }
+
+  const handleDownloadTeamErrorsCsv = () => {
+    if (!teamResult?.errors?.length) return
+    const header = ['Row', 'Team Number', 'Registration Number', 'Student Name', 'Error Type', 'Reason']
+    const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`
+    const lines = [
+      header.map(escapeCsv).join(','),
+      ...teamResult.errors.map((err) =>
+        [
+          err.row_number ?? '',
+          err.team_number ?? '',
+          err.registration_number ?? '',
+          err.student_name ?? '',
+          err.error_type ?? '',
+          err.reason ?? '',
+        ]
+          .map(escapeCsv)
+          .join(',')
+      ),
+    ]
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'team_import_errors.csv'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  }
+
   const handleBatchImport = async (dryRun) => {
     setBatchError('')
     setBatchNotice('')
@@ -237,6 +321,7 @@ export default function AdminUploadPage() {
         )
         setNominalFile(null)
         setDobFile(null)
+        await loadImportHistory()
       }
     } catch (err) {
       setBatchError(err.message || 'Batch import failed.')
@@ -473,6 +558,232 @@ export default function AdminUploadPage() {
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Complete Team Data Import Card */}
+      <div className="portal-card p-6 space-y-5">
+        <div>
+          <h2 className="text-base font-bold text-[#010D47] flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-[#FF6600]" />
+            Complete Team Data Import (.xlsx / .csv)
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Import complete team details (supports merged Team Number cells, <code>(Leader)</code> tags,
+            GitHub/LinkedIn links, and optional Faculty allocation). Matches members against existing student
+            master records and previews conflicts before committing.
+          </p>
+        </div>
+
+        {teamError && <AlertBanner type="error">{teamError}</AlertBanner>}
+        {teamNotice && <AlertBanner type="success">{teamNotice}</AlertBanner>}
+
+        <label className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-[#F5F7FC] p-7 cursor-pointer hover:border-[#010D47] hover:bg-white transition">
+          <FileSpreadsheet className="h-9 w-9 text-[#010D47] mb-2" />
+          <span className="text-sm font-bold text-[#010D47]">
+            {teamFile ? teamFile.name : 'Choose Complete_Team_Details (.xlsx / .csv)'}
+          </span>
+          <span className="text-xs text-slate-500 mt-1">
+            Existing teams and student allocations are never overwritten on conflict
+          </span>
+          <input
+            type="file"
+            accept=".csv,.xlsx,.xlsm"
+            onChange={(e) => {
+              setTeamFile(e.target.files?.[0] || null)
+              setTeamResult(null)
+              setTeamNotice('')
+              setTeamError('')
+            }}
+            className="hidden"
+          />
+        </label>
+
+        <div className="flex flex-wrap justify-end gap-3">
+          <button
+            type="button"
+            disabled={teamLoading || !teamFile}
+            onClick={() => handleTeamImport(true)}
+            className="btn-secondary py-2.5 px-5 text-xs sm:text-sm"
+          >
+            {teamLoading ? 'Validating...' : 'Preview & Validate Teams'}
+          </button>
+          {teamResult && teamResult.dry_run && (
+            <button
+              type="button"
+              disabled={teamLoading || teamResult.valid_teams_count === 0}
+              onClick={() => handleTeamImport(false)}
+              className="btn-primary py-2.5 px-5 text-xs sm:text-sm"
+            >
+              <Upload className="h-4 w-4" />
+              {teamLoading
+                ? 'Importing...'
+                : `Confirm & Import ${teamResult.valid_teams_count} Valid Team(s)`}
+            </button>
+          )}
+        </div>
+
+        {teamResult && (
+          <div className="space-y-4 border-t border-slate-200 pt-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+              <SummaryStatCard label="Total Rows" value={teamResult.total_rows} tone="slate" />
+              <SummaryStatCard label="Teams Detected" value={teamResult.total_teams_detected} tone="slate" />
+              <SummaryStatCard label="Valid Teams" value={teamResult.valid_teams_count} tone="emerald" />
+              <SummaryStatCard label="Imported Teams" value={teamResult.imported_teams_count} tone="blue" />
+              <SummaryStatCard label="Skipped" value={teamResult.skipped_count} tone="amber" />
+              <SummaryStatCard label="Duplicates/Conflicts" value={teamResult.duplicate_count + teamResult.conflict_count} tone="purple" />
+              <SummaryStatCard label="Errors" value={teamResult.failed_count} tone="red" />
+            </div>
+
+            {Object.keys(teamResult.detected_columns || {}).length > 0 && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                <strong className="text-[#010D47]">Detected Column Mapping: </strong>
+                {Object.entries(teamResult.detected_columns)
+                  .map(([field, col]) => `${col} → ${field}`)
+                  .join(' • ')}
+              </div>
+            )}
+
+            {teamResult.preview_teams?.length > 0 && (
+              <div className="space-y-2">
+                <h3 className="text-sm font-bold text-[#010D47]">
+                  Valid Teams Preview ({teamResult.preview_teams.length})
+                </h3>
+                <div className="max-h-64 overflow-auto rounded-xl border border-slate-200">
+                  <table className="min-w-full divide-y divide-slate-200 text-xs">
+                    <thead className="bg-[#010D47] text-white sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2 text-left">Team No</th>
+                        <th className="px-3 py-2 text-left">Group</th>
+                        <th className="px-3 py-2 text-left">Size</th>
+                        <th className="px-3 py-2 text-left">Leader</th>
+                        <th className="px-3 py-2 text-left">Members</th>
+                        <th className="px-3 py-2 text-left">Faculty</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {teamResult.preview_teams.slice(0, 150).map((t) => (
+                        <tr key={t.team_number}>
+                          <td className="px-3 py-2 font-mono font-bold text-[#010D47]">{t.team_number}</td>
+                          <td className="px-3 py-2">{t.group_name}</td>
+                          <td className="px-3 py-2">{t.team_size}P</td>
+                          <td className="px-3 py-2 font-semibold">
+                            {t.leader_name} ({t.leader_registration_number})
+                          </td>
+                          <td className="px-3 py-2 font-mono text-[11px] text-slate-600">
+                            {t.member_registrations.join(', ')}
+                          </td>
+                          <td className="px-3 py-2">{t.faculty_name || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {teamResult.errors?.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-red-700">
+                    Validation Errors &amp; Conflicts ({teamResult.errors.length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleDownloadTeamErrorsCsv}
+                    className="btn-outline py-1.5 px-3 text-xs"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download Error Report (.csv)
+                  </button>
+                </div>
+                <div className="max-h-56 overflow-auto rounded-xl border border-red-200">
+                  <table className="min-w-full divide-y divide-red-100 text-xs">
+                    <thead className="bg-red-50 text-red-900 sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2 text-left">Row</th>
+                        <th className="px-3 py-2 text-left">Team</th>
+                        <th className="px-3 py-2 text-left">Reg. No</th>
+                        <th className="px-3 py-2 text-left">Type</th>
+                        <th className="px-3 py-2 text-left">Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-red-100 bg-white">
+                      {teamResult.errors.slice(0, 150).map((err, idx) => (
+                        <tr key={`${err.row_number}-${idx}`}>
+                          <td className="px-3 py-1.5">{err.row_number ?? '—'}</td>
+                          <td className="px-3 py-1.5 font-mono">{err.team_number || '—'}</td>
+                          <td className="px-3 py-1.5 font-mono">{err.registration_number || '—'}</td>
+                          <td className="px-3 py-1.5 font-bold">{err.error_type}</td>
+                          <td className="px-3 py-1.5 text-red-700">{err.reason}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Import History Card */}
+      <div className="portal-card p-6 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-base font-bold text-[#010D47] flex items-center gap-2">
+            <History className="h-5 w-5 text-[#FF6600]" />
+            Import History
+          </h2>
+          <button
+            type="button"
+            onClick={loadImportHistory}
+            className="btn-outline py-1.5 px-3 text-xs"
+          >
+            Refresh
+          </button>
+        </div>
+
+        {historyLoading && importHistory.length === 0 ? (
+          <p className="text-xs text-slate-500">Loading import history...</p>
+        ) : importHistory.length === 0 ? (
+          <p className="text-xs text-slate-500">No imports recorded yet.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="min-w-full divide-y divide-slate-200 text-xs">
+              <thead className="bg-slate-50 font-bold uppercase text-slate-600">
+                <tr>
+                  <th className="px-3 py-2 text-left">Timestamp</th>
+                  <th className="px-3 py-2 text-left">Admin</th>
+                  <th className="px-3 py-2 text-left">Source / File</th>
+                  <th className="px-3 py-2 text-left">Inserted</th>
+                  <th className="px-3 py-2 text-left">Updated</th>
+                  <th className="px-3 py-2 text-left">Invalid</th>
+                  <th className="px-3 py-2 text-left">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {importHistory.map((log) => (
+                  <tr key={log.id}>
+                    <td className="px-3 py-2 text-slate-500">
+                      {new Date(log.created_at).toLocaleString()}
+                    </td>
+                    <td className="px-3 py-2 font-semibold text-[#010D47]">
+                      {log.admin_username}
+                    </td>
+                    <td className="px-3 py-2 font-mono">{log.filename}</td>
+                    <td className="px-3 py-2 text-emerald-700 font-bold">{log.inserted_count}</td>
+                    <td className="px-3 py-2 text-blue-700 font-bold">{log.updated_count}</td>
+                    <td className="px-3 py-2 text-red-700 font-bold">{log.invalid_count}</td>
+                    <td className="px-3 py-2">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                        {log.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   )

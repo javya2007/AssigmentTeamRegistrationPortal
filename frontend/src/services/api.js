@@ -671,6 +671,17 @@ export const api = {
   },
 
   // Faculty Portal & Faculty Account Management
+  importCompleteTeams: (file, dryRun = true) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request(`/api/admin/teams/import?dry_run=${dryRun ? 'true' : 'false'}`, {
+      method: 'POST',
+      body: formData,
+      timeoutMs: 120000,
+    })
+  },
+  getImportHistory: (limit = 25) =>
+    request(`/api/admin/import-history?limit=${limit}`),
   batchImportStudents: ({ batch, nominalFile, dobFile, dryRun = true }) => {
     const formData = new FormData()
     formData.append('nominal_file', nominalFile)
@@ -722,4 +733,8 @@ export const api = {
         method: 'PATCH',
       }
     ),
+  deleteFacultyAccount: (accountId) =>
+    request(`/api/admin/faculty/accounts/${accountId}`, {
+      method: 'DELETE',
+    }),
 }

@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.cache import cache_delete, cache_get_or_set_json
+from app.config import get_settings
 from app.models import (
     Admin,
     AllocationHistory,
@@ -1320,7 +1321,7 @@ def select_student_faculty_guide(
     )
 
 
-INITIAL_FACULTY_PASSWORD = "rgm@123"
+INITIAL_FACULTY_PASSWORD = get_settings().DEFAULT_FACULTY_INITIAL_PASSWORD
 FACULTY_EMAIL_DOMAIN = "rgmcet.edu.in"
 
 
@@ -1330,7 +1331,7 @@ def _normalize_faculty_username_base(faculty_name: str) -> str:
 
 
 def generate_unique_faculty_username(db: Session, faculty_name: str) -> str:
-    """Generate facultyname@rgmcet.edu.in, appending a numeric suffix on duplicates."""
+    """Generate facultyname@rgmcet.edu.in, appending numeric suffix starting at 2 on duplicates."""
     base = _normalize_faculty_username_base(faculty_name)
     candidate = f"{base}@{FACULTY_EMAIL_DOMAIN}"
     existing_usernames = {
@@ -1343,7 +1344,7 @@ def generate_unique_faculty_username(db: Session, faculty_name: str) -> str:
     }
     if candidate not in existing_usernames:
         return candidate
-    suffix = 1
+    suffix = 2
     while f"{base}{suffix}@{FACULTY_EMAIL_DOMAIN}" in existing_usernames:
         suffix += 1
     return f"{base}{suffix}@{FACULTY_EMAIL_DOMAIN}"
@@ -1404,11 +1405,12 @@ def create_faculty_account(
         resolved_name = (payload.faculty_name or "").strip()
 
     username = generate_unique_faculty_username(db, resolved_name)
+    initial_pw = payload.initial_password or get_settings().DEFAULT_FACULTY_INITIAL_PASSWORD
     account = FacultyAccount(
         faculty_id=linked_faculty.id if linked_faculty else None,
         faculty_name=resolved_name,
         username=username,
-        password_hash=hash_secret(INITIAL_FACULTY_PASSWORD),
+        password_hash=hash_secret(initial_pw),
         role="faculty",
         is_active=True,
         must_change_password=True,
@@ -1560,20 +1562,74 @@ def toggle_faculty_account_active(
     return serialize_faculty_account(account)
 
 
+def delete_faculty_account(
+    db: Session,
+    account_id: int,
+    admin: Admin,
+) -> dict:
+    account = (
+        db.query(FacultyAccount)
+        .filter(FacultyAccount.id == account_id)
+        .first()
+    )
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Faculty login account not found.",
+        )
+
+    if account.faculty_id is not None:
+        alloc_count = (
+            db.query(func.count(FacultyTeamAllocation.id))
+            .filter(FacultyTeamAllocation.faculty_id == account.faculty_id)
+            .scalar()
+            or 0
+        )
+        if int(alloc_count) > 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Cannot delete account '{account.username}' because {alloc_count} team(s) are currently "
+                    "allocated to this faculty member. Deactivate the account or reassign teams first."
+                ),
+            )
+
+    deleted_username = account.username
+    linked_fid = account.faculty_id
+    db.delete(account)
+    db.add(
+        FacultyAuditLog(
+            admin_id=admin.id,
+            admin_username=admin.username,
+            faculty_id=linked_fid,
+            action="DEACTIVATE",
+            details=f"Deleted faculty login account {deleted_username}.",
+        )
+    )
+    db.commit()
+    return {
+        "ok": True,
+        "message": f"Deleted faculty login account {deleted_username}.",
+    }
+
+
 def get_faculty_portal_dashboard(
     db: Session,
     faculty_account: FacultyAccount,
 ) -> FacultyPortalDashboardResponse:
     account_item = serialize_faculty_account(faculty_account)
+    availability = get_portal_availability(db)
     if faculty_account.faculty_id is None:
         return FacultyPortalDashboardResponse(
             account=account_item,
+            faculty_selection_status=availability.faculty_selection_status,
             faculty_profile=None,
             allocated_teams=[],
         )
     details = get_faculty_details(db, faculty_account.faculty_id)
     return FacultyPortalDashboardResponse(
         account=account_item,
+        faculty_selection_status=availability.faculty_selection_status,
         faculty_profile=details,
         allocated_teams=details.allocated_teams,
     )

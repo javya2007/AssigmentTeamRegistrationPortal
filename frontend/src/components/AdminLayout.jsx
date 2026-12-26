@@ -34,7 +34,7 @@ const ADMIN_NAV_ITEMS = [
   },
   {
     to: '/admin/upload',
-    label: 'Student Data Management',
+    label: 'Data Import',
     icon: Upload,
     end: true,
   },

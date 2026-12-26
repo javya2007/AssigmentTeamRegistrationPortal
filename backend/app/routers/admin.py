@@ -10,7 +10,7 @@ from app.cache import cache_delete, cache_get_json, cache_get_or_set_json, cache
 from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_admin
-from app.models import Admin, EmailLog, Faculty, FacultyTeamAllocation, Student, Team, TeamMember
+from app.models import Admin, EmailLog, Faculty, FacultyTeamAllocation, Student, StudentImportLog, Team, TeamMember
 from app.rate_limit import rate_limit
 from app.schemas import (
     AdminDashboardStats,
@@ -29,9 +29,11 @@ from app.schemas import (
     ServerActionResponse,
     ServerStatusResponse,
     StudentDataManagementOverview,
+    StudentImportLogItem,
     StudentUploadResponse,
     TeamClearResponse,
     TeamEmailRetryResponse,
+    TeamImportResponse,
     TeamResponse,
 )
 from app.security import hash_secret
@@ -67,6 +69,7 @@ from app.services.student_import_service import (
     import_students_from_file,
     record_student_import_log,
 )
+from app.services.team_import_service import process_complete_team_import
 from app.services.team_service import (
     clear_all_team_registrations,
     clear_team_registration,
@@ -478,6 +481,84 @@ async def batch_import_students(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+
+
+@router.post(
+    "/teams/import",
+    response_model=TeamImportResponse,
+    dependencies=[Depends(rate_limit("admin_student_upload", 15, 60))],
+)
+async def import_complete_teams(
+    dry_run: bool = Query(default=True),
+    file: UploadFile = File(...),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xlsm", ".csv")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please upload a valid .xlsx, .xlsm, or .csv file.",
+        )
+    content = await file.read()
+    try:
+        return process_complete_team_import(
+            db,
+            filename=file.filename,
+            content=content,
+            dry_run=dry_run,
+            admin=admin,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@router.get(
+    "/import-history",
+    response_model=list[StudentImportLogItem],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_import_history(
+    limit: int = Query(default=25, ge=1, le=100),
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    logs = (
+        db.query(StudentImportLog)
+        .order_by(StudentImportLog.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        StudentImportLogItem(
+            id=l.id,
+            admin_username=l.admin_username,
+            filename=l.filename,
+            file_hash=l.file_hash,
+            source_type=l.source_type,
+            status=l.status,
+            total_rows=l.total_rows,
+            inserted_count=l.inserted_count,
+            updated_count=l.updated_count,
+            unchanged_count=l.unchanged_count,
+            invalid_count=l.invalid_count,
+            duplicate_count=l.duplicate_count,
+            manual_verification_count=l.manual_verification_count,
+            created_at=l.created_at,
+        )
+        for l in logs
+    ]
 
 
 @router.get(

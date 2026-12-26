@@ -799,6 +799,42 @@ class BatchStudentImportResponse(BaseModel):
     rejected_rows: list[BatchStudentImportRejectedRow] = []
 
 
+class TeamImportErrorRow(BaseModel):
+    row_number: int | None = None
+    team_number: str | None = None
+    registration_number: str | None = None
+    student_name: str | None = None
+    error_type: Literal["VALIDATION", "DUPLICATE", "MISSING_STUDENT", "CONFLICT"]
+    reason: str
+
+
+class TeamImportPreviewItem(BaseModel):
+    team_number: str
+    group_name: str
+    team_size: int
+    leader_registration_number: str
+    leader_name: str
+    member_registrations: list[str] = []
+    faculty_name: str | None = None
+
+
+class TeamImportResponse(BaseModel):
+    filename: str
+    dry_run: bool = True
+    detected_columns: dict[str, str] = {}
+    total_rows: int = 0
+    total_teams_detected: int = 0
+    valid_teams_count: int = 0
+    imported_teams_count: int = 0
+    imported_members_count: int = 0
+    skipped_count: int = 0
+    failed_count: int = 0
+    duplicate_count: int = 0
+    conflict_count: int = 0
+    preview_teams: list[TeamImportPreviewItem] = []
+    errors: list[TeamImportErrorRow] = []
+
+
 class PortalAvailabilityResponse(BaseModel):
     portal_status: str
     available: bool
@@ -1153,6 +1189,7 @@ class StudentFacultyGuideSelectResponse(BaseModel):
 class FacultyAccountCreateRequest(BaseModel):
     faculty_id: int | None = Field(default=None, ge=1)
     faculty_name: str | None = Field(default=None, min_length=2, max_length=150)
+    initial_password: str | None = Field(default=None, min_length=6, max_length=128)
 
     @model_validator(mode="after")
     def validate_source(self):
@@ -1160,6 +1197,8 @@ class FacultyAccountCreateRequest(BaseModel):
             raise ValueError("Provide either faculty_id or faculty_name.")
         if self.faculty_name:
             self.faculty_name = normalize_name(self.faculty_name)
+        if self.initial_password is not None and not self.initial_password.strip():
+            self.initial_password = None
         return self
 
 
@@ -1191,5 +1230,6 @@ class FacultyAccountProvisionAllResponse(BaseModel):
 
 class FacultyPortalDashboardResponse(BaseModel):
     account: FacultyAccountItem
+    faculty_selection_status: str = "RUNNING"
     faculty_profile: FacultySummaryItem | None = None
     allocated_teams: list[FacultyAllocatedTeamItem] = []

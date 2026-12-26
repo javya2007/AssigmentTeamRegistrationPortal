@@ -242,7 +242,16 @@ export default function FacultyDashboardPage() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
+                  dashboard?.faculty_selection_status === 'STOPPED'
+                    ? 'bg-red-500/20 border-red-400/40 text-red-200'
+                    : 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
+                }`}
+              >
+                Selection Server: {dashboard?.faculty_selection_status || 'RUNNING'}
+              </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 text-xs font-bold text-emerald-200">
                 <ShieldCheck className="h-3.5 w-3.5" />
                 Role: {account?.role || 'faculty'}

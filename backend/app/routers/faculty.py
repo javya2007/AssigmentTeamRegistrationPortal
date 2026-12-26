@@ -40,6 +40,7 @@ from app.services.faculty_service import (
     create_faculty,
     create_faculty_account,
     deactivate_or_delete_faculty,
+    delete_faculty_account,
     get_faculty_dashboard_overview,
     get_faculty_details,
     list_allocation_history,
@@ -411,6 +412,18 @@ def admin_toggle_faculty_account_status(
     db: Session = Depends(get_db),
 ):
     return toggle_faculty_account_active(db, account_id, is_active, admin)
+
+
+@router.delete(
+    "/accounts/{account_id}",
+    dependencies=[Depends(rate_limit("admin_faculty_write", 20, 60, key_by="user_or_ip"))],
+)
+def admin_delete_faculty_account(
+    account_id: int,
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return delete_faculty_account(db, account_id, admin)
 
 
 @router.get(

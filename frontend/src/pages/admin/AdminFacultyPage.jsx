@@ -167,7 +167,10 @@ export default function AdminFacultyPage() {
   const [accountActionId, setAccountActionId] = useState(null)
   const [newAccountFacultyId, setNewAccountFacultyId] = useState('')
   const [newAccountName, setNewAccountName] = useState('')
+  const [newAccountInitialPassword, setNewAccountInitialPassword] = useState('')
   const [creatingAccount, setCreatingAccount] = useState(false)
+  const [deleteAccountTarget, setDeleteAccountTarget] = useState(null)
+  const [deletingAccount, setDeletingAccount] = useState(false)
 
   const loadFacultyAccounts = useCallback(async () => {
     setAccountsLoading(true)
@@ -200,12 +203,16 @@ export default function AdminFacultyPage() {
       const payload = newAccountFacultyId
         ? { faculty_id: Number(newAccountFacultyId) }
         : { faculty_name: newAccountName.trim() }
+      if (newAccountInitialPassword.trim()) {
+        payload.initial_password = newAccountInitialPassword.trim()
+      }
       const created = await api.createFacultyAccount(payload)
       setNotice(
         `Created faculty login account ${created.username} (temporary password assigned; faculty must change on first login).`
       )
       setNewAccountFacultyId('')
       setNewAccountName('')
+      setNewAccountInitialPassword('')
       await loadFacultyAccounts()
     } catch (err) {
       setError(err.message || 'Failed to create faculty login account.')
@@ -260,6 +267,24 @@ export default function AdminFacultyPage() {
       setError(err.message || 'Failed to update faculty account status.')
     } finally {
       setAccountActionId(null)
+    }
+  }
+
+  const handleConfirmDeleteAccount = async () => {
+    if (!deleteAccountTarget) return
+    setDeletingAccount(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await api.deleteFacultyAccount(deleteAccountTarget.id)
+      setNotice(res.message || `Deleted faculty account ${deleteAccountTarget.username}.`)
+      setDeleteAccountTarget(null)
+      await loadFacultyAccounts()
+    } catch (err) {
+      setError(err.message || 'Failed to delete faculty account.')
+      setDeleteAccountTarget(null)
+    } finally {
+      setDeletingAccount(false)
     }
   }
 
@@ -2124,7 +2149,7 @@ export default function AdminFacultyPage() {
 
             <form
               onSubmit={handleCreateFacultyAccount}
-              className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-3 md:items-end"
+              className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-4 md:items-end"
             >
               <div>
                 <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
@@ -2155,8 +2180,21 @@ export default function AdminFacultyPage() {
                   disabled={Boolean(newAccountFacultyId)}
                   value={newAccountName}
                   onChange={(e) => setNewAccountName(e.target.value)}
-                  placeholder="e.g., Ramesh Kumar"
+                  placeholder="e.g., Sravankumar Reddy"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                  Initial Password (Optional)
+                </label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newAccountInitialPassword}
+                  onChange={(e) => setNewAccountInitialPassword(e.target.value)}
+                  placeholder="Leave blank for default"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <div>
@@ -2259,6 +2297,15 @@ export default function AdminFacultyPage() {
                                   Activate
                                 </>
                               )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={accountActionId === acc.id}
+                              onClick={() => setDeleteAccountTarget(acc)}
+                              className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100 transition cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Delete
                             </button>
                           </div>
                         </td>
@@ -2606,6 +2653,27 @@ export default function AdminFacultyPage() {
         loadingLabel="Stopping..."
         onCancel={() => setConfirmStopServerOpen(false)}
         onConfirm={handleConfirmStopServer}
+      />
+
+      {/* Delete Faculty Account Confirmation Dialog */}
+      <ConfirmDialog
+        open={Boolean(deleteAccountTarget)}
+        title={
+          deleteAccountTarget
+            ? `Delete Account — ${deleteAccountTarget.username}`
+            : 'Delete Faculty Account'
+        }
+        message={
+          deleteAccountTarget
+            ? `Are you sure you want to delete the login account for ${deleteAccountTarget.faculty_name} (${deleteAccountTarget.username})? Accounts with active team allocations cannot be deleted.`
+            : ''
+        }
+        confirmLabel="Delete Account"
+        cancelLabel="Cancel"
+        loading={deletingAccount}
+        loadingLabel="Deleting..."
+        onCancel={() => setDeleteAccountTarget(null)}
+        onConfirm={handleConfirmDeleteAccount}
       />
     </div>
   )
