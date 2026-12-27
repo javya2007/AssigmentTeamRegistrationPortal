@@ -6,7 +6,8 @@ from app.database import get_db
 from app.dependencies import get_current_student
 from app.models import Student, TeamMember
 from app.rate_limit import rate_limit
-from app.schemas import StudentProfileResponse
+from app.schemas import StudentMyTeamStatusResponse, StudentProfileResponse
+from app.services.team_service import get_student_team, serialize_team
 from app.services.validation import format_cgpa_display, resolve_student_group_display
 
 settings = get_settings()
@@ -56,4 +57,37 @@ def get_my_profile(
         has_submitted_team=membership is not None,
         team_number=membership.team.team_number if membership else None,
         is_team_leader=membership.is_leader if membership else False,
+    )
+
+
+@router.get(
+    "/my-team",
+    response_model=StudentMyTeamStatusResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_my_team_status(
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    team = get_student_team(db, student.id)
+    if team is None:
+        return StudentMyTeamStatusResponse(registered=False, is_leader=False, team=None)
+    serialized = serialize_team(team)
+    is_leader = any(
+        m.registration_number == student.registration_number and m.is_leader
+        for m in serialized.members
+    )
+    return StudentMyTeamStatusResponse(
+        registered=True,
+        is_leader=is_leader,
+        team=serialized,
     )

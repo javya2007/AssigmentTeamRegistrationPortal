@@ -346,6 +346,7 @@ export const api = {
 
   // Student & Teams
   getStudentProfile: () => request('/api/student/me'),
+  getStudentMyTeam: () => request('/api/student/my-team'),
   verifyTeamMember: (registration_number, student_name = null, expected_group = null) =>
     request('/api/teams/verify-member', {
       method: 'POST',

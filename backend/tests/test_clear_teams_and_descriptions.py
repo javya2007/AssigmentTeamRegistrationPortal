@@ -117,11 +117,11 @@ def _register_team(client: TestClient, headers: dict[str, str], regs: list[tuple
         members.append(
             {
                 "registration_number": reg,
-                "student_name": name,
+                "student_name": f"Test Member {chr(64 + idx)}",
                 "gender": gender,
                 "section": sec,
                 "email": f"{reg.lower()}@rgmcet.edu.in",
-                "mobile_number": f"98765432{idx}{reg[-2:]}",
+                "mobile_number": f"9876543{idx}{reg[-2:]}",
                 "github_url": f"https://github.com/{reg.lower()}",
                 "linkedin_url": f"https://www.linkedin.com/in/{reg.lower()}",
             }
@@ -153,6 +153,7 @@ def test_clear_individual_and_clear_all_teams_end_to_end(clear_teams_env, monkey
     admin_hdrs = _admin_headers(client)
     s1_hdrs = _student_headers(client, "24091A0501", "01-05-2006")
     s3_hdrs = _student_headers(client, "24091A0503", "03-05-2006")
+    client.cookies.clear()
 
     # 1. Unauthenticated and student access blocked
     assert client.post("/api/admin/teams/clear-all").status_code == 401

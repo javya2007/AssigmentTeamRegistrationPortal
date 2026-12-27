@@ -122,6 +122,12 @@ class StudentProfileResponse(BaseModel):
     is_team_leader: bool = False
 
 
+class StudentMyTeamStatusResponse(BaseModel):
+    registered: bool
+    is_leader: bool = False
+    team: "TeamResponse | None" = None
+
+
 class VerifyMemberRequest(BaseModel):
     registration_number: str = Field(..., min_length=4, max_length=32)
     student_name: str | None = Field(default=None, max_length=150)

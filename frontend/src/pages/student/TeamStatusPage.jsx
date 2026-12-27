@@ -18,10 +18,15 @@ export default function TeamStatusPage() {
 
   useEffect(() => {
     api
-      .getMyTeam()
-      .then((data) => {
-        setTeam(data)
-        setNotRegistered(false)
+      .getStudentMyTeam()
+      .then((res) => {
+        if (res?.registered && res?.team) {
+          setTeam(res.team)
+          setNotRegistered(false)
+        } else {
+          setTeam(null)
+          setNotRegistered(true)
+        }
       })
       .catch((err) => {
         if (err?.status === 404) {
@@ -37,10 +42,16 @@ export default function TeamStatusPage() {
 
   if (notRegistered) {
     return (
-      <div className="mx-auto max-w-4xl px-4 py-10">
-        <AlertBanner type="info" title="No Team Registered">
-          You are not currently registered in a team.
+      <div className="mx-auto max-w-4xl px-4 py-10 space-y-4">
+        <AlertBanner type="info" title="Registration Status: Not Registered">
+          You are not currently registered in a team. You can form your 2 to 4 member team now.
         </AlertBanner>
+        <div>
+          <Link to="/rules" className="btn-primary inline-flex py-2.5 px-5 text-sm">
+            Proceed to Team Registration
+            <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
       </div>
     )
   }
@@ -57,9 +68,13 @@ export default function TeamStatusPage() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 space-y-5">
-      {showRegistrationSuccess && (
+      {showRegistrationSuccess ? (
         <AlertBanner type="success" title="Your team has been successfully registered!">
           Team {team.team_number} has been saved and locked. Review your team details below and click Next to proceed to Faculty Selection.
+        </AlertBanner>
+      ) : (
+        <AlertBanner type="info" title="Team Registration Locked">
+          You are already registered in a team.
         </AlertBanner>
       )}
       <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
@@ -68,7 +83,7 @@ export default function TeamStatusPage() {
             <div>
               <div className="inline-flex items-center gap-1.5 rounded-full border border-[#00FFFF]/40 bg-white/10 px-3 py-1 text-xs font-bold text-[#00FFFF] mb-2">
                 <Lock className="h-3.5 w-3.5" />
-                LOCKED &amp; VERIFIED REGISTRATION
+                REGISTRATION STATUS: ALREADY REGISTERED
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
                 Team {team.team_number}

@@ -102,7 +102,7 @@ TEAM_SIZE_TERMS: dict[int, dict[str, str | None]] = {
     },
     4: {
         "team_development": (
-            "Design, develop, and deploy an application, and prepare a research publication paper."
+            "Design, develop, deploy an application, and prepare a research publication paper."
         ),
         "product_development": None,
         "additional_opportunity": ADDITIONAL_OPPORTUNITY_TEXT,
