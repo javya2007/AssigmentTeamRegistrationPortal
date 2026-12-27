@@ -490,28 +490,42 @@ def submit_team(
 
         group_name = get_group_for_section(resolved_sections[req.members[0].registration_number])
 
-        # Atomic SQL increment inside transaction (24CSE001 series)
-        inc_row = db.execute(
-            text(
-                "UPDATE team_counters "
-                "SET last_number = last_number + 1 "
-                "WHERE group_name = :k "
-                "RETURNING prefix, last_number"
-            ),
-            {"k": TEAM_BATCH_COUNTER_KEY},
-        ).first()
-
-        if inc_row is None:
-            counter = TeamCounter(
-                group_name=TEAM_BATCH_COUNTER_KEY,
-                prefix=TEAM_BATCH_PREFIX,
-                last_number=_highest_team_batch_seq(db) + 1,
+        if req.team_number:
+            existing_tn = (
+                db.execute(
+                    select(Team.id).where(func.upper(Team.team_number) == req.team_number)
+                )
+                .scalar()
             )
-            db.add(counter)
-            db.flush()
-            team_number = f"{counter.prefix}{counter.last_number:03d}"
+            if existing_tn is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Team ID '{req.team_number}' is already registered.",
+                )
+            team_number = req.team_number
         else:
-            team_number = f"{inc_row[0]}{int(inc_row[1]):03d}"
+            # Atomic SQL increment inside transaction (24CSE001 series)
+            inc_row = db.execute(
+                text(
+                    "UPDATE team_counters "
+                    "SET last_number = last_number + 1 "
+                    "WHERE group_name = :k "
+                    "RETURNING prefix, last_number"
+                ),
+                {"k": TEAM_BATCH_COUNTER_KEY},
+            ).first()
+
+            if inc_row is None:
+                counter = TeamCounter(
+                    group_name=TEAM_BATCH_COUNTER_KEY,
+                    prefix=TEAM_BATCH_PREFIX,
+                    last_number=_highest_team_batch_seq(db) + 1,
+                )
+                db.add(counter)
+                db.flush()
+                team_number = f"{counter.prefix}{counter.last_number:03d}"
+            else:
+                team_number = f"{inc_row[0]}{int(inc_row[1]):03d}"
 
         team = Team(
             team_number=team_number,

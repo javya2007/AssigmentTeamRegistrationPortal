@@ -291,11 +291,24 @@ class TeamMemberInput(BaseModel):
 
 
 class TeamSubmitRequest(BaseModel):
+    team_number: str | None = Field(default=None, max_length=20)
     team_size: int = Field(..., ge=2, le=4)
     members: list[TeamMemberInput]
     terms_accepted: bool
     terms_version: str | None = None
     confirmation_text: str | None = None
+
+    @field_validator("team_number")
+    @classmethod
+    def validate_optional_team_number(cls, v: str | None) -> str | None:
+        if v is None or not str(v).strip():
+            return None
+        cleaned = str(v).strip().upper()
+        if not re.match(r"^[0-9]{2}[A-Z]{2,6}[0-9]{3,}$", cleaned):
+            raise ValueError(
+                "Team ID must match format YY<DEPT>### (e.g., 24CSE001 or 25CSE001)."
+            )
+        return cleaned
 
     @model_validator(mode="after")
     def validate_team_shape(self) -> "TeamSubmitRequest":
