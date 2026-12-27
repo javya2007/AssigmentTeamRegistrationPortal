@@ -759,3 +759,43 @@ class FacultyAccount(Base):
     )
 
     faculty: Mapped["Faculty | None"] = relationship(back_populates="account")
+
+
+class TeamEvaluation(Base):
+    __tablename__ = "team_evaluations"
+    __table_args__ = (
+        CheckConstraint(
+            "assignment_status IN ('NOT_SUBMITTED', 'SUBMITTED', 'UNDER_REVIEW', 'NEEDS_REVISION', 'APPROVED')",
+            name="ck_team_evaluations_status",
+        ),
+        CheckConstraint(
+            "evaluation_marks IS NULL OR (evaluation_marks >= 0 AND evaluation_marks <= 100)",
+            name="ck_team_evaluations_marks",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), unique=True, nullable=False, index=True
+    )
+    faculty_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    assignment_status: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="SUBMITTED", server_default=text("'SUBMITTED'")
+    )
+    project_title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    submission_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    evaluation_marks: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    evaluation_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evaluated_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )

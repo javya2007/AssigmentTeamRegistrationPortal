@@ -94,7 +94,14 @@ def test_faculty_portal_auth_and_rbac_workflow(client: TestClient):
     assert dup_resp.status_code == 201, dup_resp.text
     assert dup_resp.json()["username"] == "sravankumarreddy2@rgmcet.edu.in"
 
-    # 6. Incorrect password is rejected
+    # 4. Faculty email validation rejects non-@rgmcet.edu.in domains
+    bad_domain = client.post(
+        "/api/faculty/login",
+        json={"username": "faculty@gmail.com", "password": "rgm@123"},
+    )
+    assert bad_domain.status_code == 422
+
+    # 5. Incorrect password is rejected
     bad_login = client.post(
         "/api/faculty/login",
         json={"username": "sravankumarreddy@rgmcet.edu.in", "password": "wrong-password"},
@@ -146,6 +153,31 @@ def test_faculty_portal_auth_and_rbac_workflow(client: TestClient):
     # 8. Faculty cannot access admin or student-only routes
     assert client.get("/api/admin/stats", headers=new_headers).status_code == 403
     assert client.get("/api/student/me", headers=new_headers).status_code == 403
+
+    # 10. Student login, unregistered status, and RBAC blocking student from faculty dashboard
+    csv_bytes = (
+        "registration_number,name,date_of_birth,gender,section\n"
+        "24091A0501,Aarav Sharma,15-08-2006,Male,A1\n"
+    ).encode("utf-8")
+    up_resp = client.post(
+        "/api/admin/students/upload",
+        headers=admin_headers,
+        files={"file": ("students.csv", csv_bytes, "text/csv")},
+    )
+    assert up_resp.status_code == 200, up_resp.text
+
+    stu_login = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": "24091A0501", "password": "15/08/2006"},
+    )
+    assert stu_login.status_code == 200, stu_login.text
+    stu_headers = {"Authorization": f"Bearer {stu_login.json()['access_token']}"}
+    assert client.get("/api/student/my-team", headers=stu_headers).json()["registered"] is False
+    assert client.get("/api/faculty/dashboard", headers=stu_headers).status_code == 403
+
+    # 9. Logout works
+    logout_resp = client.post("/api/auth/logout", headers=new_headers)
+    assert logout_resp.status_code == 200
 
     # 7. Inactive faculty cannot log in
     deact = client.patch(

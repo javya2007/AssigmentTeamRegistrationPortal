@@ -181,6 +181,23 @@ def ensure_student_batch_schema(target_engine=None) -> None:
         logging.getLogger(__name__).exception("ensure_student_batch_schema check failed")
 
 
+def ensure_faculty_evaluation_schema(target_engine=None) -> None:
+    """Idempotently create the team_evaluations table if missing."""
+    eng = target_engine or engine
+    import_all_models()
+    from app.models import TeamEvaluation
+
+    try:
+        with eng.begin() as conn:
+            Base.metadata.create_all(
+                bind=conn,
+                tables=[TeamEvaluation.__table__],
+                checkfirst=True,
+            )
+    except Exception:
+        logging.getLogger(__name__).exception("ensure_faculty_evaluation_schema check failed")
+
+
 _SCHEMA_CHECK_TTL_SECONDS = 30.0
 _last_schema_ok_at: float = 0.0
 _last_schema_missing: list[str] = list(REQUIRED_TABLES)

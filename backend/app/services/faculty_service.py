@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from decimal import Decimal
 from math import ceil
 import re
 
@@ -20,6 +22,7 @@ from app.models import (
     FacultyTeamAllocation,
     Student,
     Team,
+    TeamEvaluation,
     TeamMember,
 )
 from app.schemas import (
@@ -43,6 +46,8 @@ from app.schemas import (
     FacultyUpdateRequest,
     StudentFacultyGuideSelectResponse,
     StudentFacultyGuideStatusResponse,
+    TeamEvaluationItem,
+    TeamEvaluationUpdateRequest,
     TeamMemberResponse,
 )
 from app.security import hash_secret
@@ -1613,6 +1618,71 @@ def delete_faculty_account(
     }
 
 
+def _serialize_evaluation(ev: TeamEvaluation) -> TeamEvaluationItem:
+    return TeamEvaluationItem(
+        team_id=ev.team_id,
+        assignment_status=ev.assignment_status,
+        project_title=ev.project_title,
+        submission_url=ev.submission_url,
+        evaluation_marks=float(ev.evaluation_marks) if ev.evaluation_marks is not None else None,
+        evaluation_remarks=ev.evaluation_remarks,
+        evaluated_by=ev.evaluated_by,
+        evaluated_at=ev.evaluated_at,
+    )
+
+
+def upsert_faculty_team_evaluation(
+    db: Session,
+    faculty_account: FacultyAccount,
+    team_id: int,
+    payload: TeamEvaluationUpdateRequest,
+) -> TeamEvaluationItem:
+    if faculty_account.faculty_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your faculty account is not linked to a faculty supervisor record.",
+        )
+
+    alloc = (
+        db.query(FacultyTeamAllocation)
+        .filter(
+            FacultyTeamAllocation.team_id == team_id,
+            FacultyTeamAllocation.faculty_id == faculty_account.faculty_id,
+        )
+        .first()
+    )
+    if alloc is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only evaluate teams allocated to you.",
+        )
+
+    ev = db.query(TeamEvaluation).filter(TeamEvaluation.team_id == team_id).first()
+    now = datetime.now(timezone.utc)
+    if ev is None:
+        ev = TeamEvaluation(
+            team_id=team_id,
+            faculty_id=faculty_account.faculty_id,
+        )
+        db.add(ev)
+
+    ev.faculty_id = faculty_account.faculty_id
+    ev.assignment_status = payload.assignment_status
+    ev.project_title = (payload.project_title or "").strip() or None
+    ev.submission_url = (payload.submission_url or "").strip() or None
+    ev.evaluation_marks = (
+        Decimal(str(payload.evaluation_marks)).quantize(Decimal("0.01"))
+        if payload.evaluation_marks is not None
+        else None
+    )
+    ev.evaluation_remarks = (payload.evaluation_remarks or "").strip() or None
+    ev.evaluated_by = faculty_account.username
+    ev.evaluated_at = now
+    db.commit()
+    db.refresh(ev)
+    return _serialize_evaluation(ev)
+
+
 def get_faculty_portal_dashboard(
     db: Session,
     faculty_account: FacultyAccount,
@@ -1625,11 +1695,22 @@ def get_faculty_portal_dashboard(
             faculty_selection_status=availability.faculty_selection_status,
             faculty_profile=None,
             allocated_teams=[],
+            evaluations={},
         )
     details = get_faculty_details(db, faculty_account.faculty_id)
+    team_ids = [t.team_id for t in details.allocated_teams]
+    evaluations: dict[int, TeamEvaluationItem] = {}
+    if team_ids:
+        ev_rows = (
+            db.query(TeamEvaluation)
+            .filter(TeamEvaluation.team_id.in_(team_ids))
+            .all()
+        )
+        evaluations = {ev.team_id: _serialize_evaluation(ev) for ev in ev_rows}
     return FacultyPortalDashboardResponse(
         account=account_item,
         faculty_selection_status=availability.faculty_selection_status,
         faculty_profile=details,
         allocated_teams=details.allocated_teams,
+        evaluations=evaluations,
     )

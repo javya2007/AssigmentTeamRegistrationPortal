@@ -1239,8 +1239,32 @@ class FacultyAccountProvisionAllResponse(BaseModel):
     accounts: list[FacultyAccountItem] = []
 
 
+class TeamEvaluationItem(BaseModel):
+    team_id: int
+    assignment_status: Literal[
+        "NOT_SUBMITTED", "SUBMITTED", "UNDER_REVIEW", "NEEDS_REVISION", "APPROVED"
+    ] = "SUBMITTED"
+    project_title: str | None = None
+    submission_url: str | None = None
+    evaluation_marks: float | None = None
+    evaluation_remarks: str | None = None
+    evaluated_by: str | None = None
+    evaluated_at: datetime | None = None
+
+
+class TeamEvaluationUpdateRequest(BaseModel):
+    assignment_status: Literal[
+        "NOT_SUBMITTED", "SUBMITTED", "UNDER_REVIEW", "NEEDS_REVISION", "APPROVED"
+    ]
+    project_title: str | None = Field(default=None, max_length=200)
+    submission_url: str | None = Field(default=None, max_length=500)
+    evaluation_marks: float | None = Field(default=None, ge=0, le=100)
+    evaluation_remarks: str | None = Field(default=None, max_length=2000)
+
+
 class FacultyPortalDashboardResponse(BaseModel):
     account: FacultyAccountItem
     faculty_selection_status: str = "RUNNING"
     faculty_profile: FacultySummaryItem | None = None
     allocated_teams: list[FacultyAllocatedTeamItem] = []
+    evaluations: dict[int, TeamEvaluationItem] = {}

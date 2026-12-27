@@ -12,10 +12,13 @@ from app.schemas import (
     FacultyAllocatedTeamItem,
     FacultyLoginRequest,
     FacultyPortalDashboardResponse,
+    TeamEvaluationItem,
+    TeamEvaluationUpdateRequest,
 )
 from app.services.faculty_service import (
     get_faculty_portal_dashboard,
     serialize_faculty_account,
+    upsert_faculty_team_evaluation,
 )
 
 settings = get_settings()
@@ -103,3 +106,26 @@ def get_faculty_my_teams(
     db: Session = Depends(get_db),
 ):
     return get_faculty_portal_dashboard(db, faculty_account).allocated_teams
+
+
+@router.put(
+    "/teams/{team_id}/evaluation",
+    response_model=TeamEvaluationItem,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_evaluation_write",
+                30,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def update_faculty_team_evaluation(
+    team_id: int,
+    payload: TeamEvaluationUpdateRequest,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return upsert_faculty_team_evaluation(db, faculty_account, team_id, payload)

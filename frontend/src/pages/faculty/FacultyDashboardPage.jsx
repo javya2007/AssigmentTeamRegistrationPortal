@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   BookOpen,
+  ClipboardEdit,
   Crown,
   ExternalLink,
   GraduationCap,
@@ -8,6 +9,7 @@ import {
   Lock,
   Mail,
   Phone,
+  Search,
   ShieldCheck,
   Users,
 } from 'lucide-react'
@@ -158,6 +160,20 @@ export default function FacultyDashboardPage() {
   const [notice, setNotice] = useState('')
   const [showChangePassword, setShowChangePassword] = useState(false)
 
+  // Search, filter & evaluation state
+  const [teamSearch, setTeamSearch] = useState('')
+  const [sizeFilter, setSizeFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [editingTeamId, setEditingTeamId] = useState(null)
+  const [evalDraft, setEvalDraft] = useState({
+    assignment_status: 'SUBMITTED',
+    project_title: '',
+    submission_url: '',
+    evaluation_marks: '',
+    evaluation_remarks: '',
+  })
+  const [savingEval, setSavingEval] = useState(false)
+
   const loadDashboard = useCallback(async () => {
     if (!user || user.must_change_password) {
       setLoading(false)
@@ -211,6 +227,78 @@ export default function FacultyDashboardPage() {
   const account = dashboard?.account
   const profile = dashboard?.faculty_profile
   const teams = dashboard?.allocated_teams || []
+  const evaluations = dashboard?.evaluations || {}
+
+  const filteredTeams = useMemo(() => {
+    const q = teamSearch.trim().toLowerCase()
+    return teams.filter((team) => {
+      if (sizeFilter && String(team.team_size) !== sizeFilter) return false
+      const ev = evaluations[team.team_id]
+      const currentStatus = ev?.assignment_status || 'SUBMITTED'
+      if (statusFilter && currentStatus !== statusFilter) return false
+      if (!q) return true
+      if ((team.team_number || '').toLowerCase().includes(q)) return true
+      if ((team.leader_name || '').toLowerCase().includes(q)) return true
+      if ((team.leader_registration_number || '').toLowerCase().includes(q)) return true
+      return (team.members || []).some(
+        (m) =>
+          (m.student_name || '').toLowerCase().includes(q) ||
+          (m.registration_number || '').toLowerCase().includes(q)
+      )
+    })
+  }, [teams, evaluations, teamSearch, sizeFilter, statusFilter])
+
+  const openEvaluationEditor = (team) => {
+    const ev = evaluations[team.team_id]
+    setEditingTeamId(team.team_id)
+    setEvalDraft({
+      assignment_status: ev?.assignment_status || 'SUBMITTED',
+      project_title: ev?.project_title || '',
+      submission_url: ev?.submission_url || '',
+      evaluation_marks:
+        ev?.evaluation_marks !== null && ev?.evaluation_marks !== undefined
+          ? String(ev.evaluation_marks)
+          : '',
+      evaluation_remarks: ev?.evaluation_remarks || '',
+    })
+  }
+
+  const handleSaveEvaluation = async (e, teamId) => {
+    e.preventDefault()
+    setError('')
+    setNotice('')
+    setSavingEval(true)
+    try {
+      const payload = {
+        assignment_status: evalDraft.assignment_status,
+        project_title: evalDraft.project_title.trim() || null,
+        submission_url: evalDraft.submission_url.trim() || null,
+        evaluation_marks:
+          evalDraft.evaluation_marks !== ''
+            ? Number(evalDraft.evaluation_marks)
+            : null,
+        evaluation_remarks: evalDraft.evaluation_remarks.trim() || null,
+      }
+      const updated = await api.updateFacultyTeamEvaluation(teamId, payload)
+      setDashboard((prev) =>
+        prev
+          ? {
+              ...prev,
+              evaluations: {
+                ...(prev.evaluations || {}),
+                [teamId]: updated,
+              },
+            }
+          : prev
+      )
+      setEditingTeamId(null)
+      setNotice('Team evaluation updated successfully.')
+    } catch (err) {
+      setError(err.message || 'Failed to update evaluation.')
+    } finally {
+      setSavingEval(false)
+    }
+  }
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
@@ -323,7 +411,7 @@ export default function FacultyDashboardPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base sm:text-lg font-extrabold text-[#010D47] flex items-center gap-2">
             <Users className="h-5 w-5 text-[#FF6600]" />
-            Allocated Student Teams ({teams.length})
+            Allocated Student Teams ({filteredTeams.length} of {teams.length})
           </h2>
           {profile && (
             <span className="text-xs font-semibold text-slate-500">
@@ -332,13 +420,55 @@ export default function FacultyDashboardPage() {
           )}
         </div>
 
-        {teams.length === 0 ? (
+        {/* Search & Filter Controls */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+          <div className="relative sm:col-span-2">
+            <input
+              type="text"
+              value={teamSearch}
+              onChange={(e) => setTeamSearch(e.target.value)}
+              placeholder="Search by team number, student name, or reg. no..."
+              className="w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 py-2 text-xs sm:text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none"
+            />
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
+          </div>
+          <select
+            value={sizeFilter}
+            onChange={(e) => setSizeFilter(e.target.value)}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-[#010D47]"
+          >
+            <option value="">All Team Sizes</option>
+            <option value="2">2P Teams</option>
+            <option value="3">3P Teams</option>
+            <option value="4">4P Teams</option>
+          </select>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-[#010D47]"
+          >
+            <option value="">All Assignment Statuses</option>
+            <option value="NOT_SUBMITTED">Not Submitted</option>
+            <option value="SUBMITTED">Submitted</option>
+            <option value="UNDER_REVIEW">Under Review</option>
+            <option value="NEEDS_REVISION">Needs Revision</option>
+            <option value="APPROVED">Approved</option>
+          </select>
+        </div>
+
+        {filteredTeams.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-sm text-slate-500">
-            No student teams have been allocated to you yet.
+            {teams.length === 0
+              ? 'No student teams have been allocated to you yet.'
+              : 'No allocated teams match your current search/filter.'}
           </div>
         ) : (
           <div className="space-y-4">
-            {teams.map((team) => (
+            {filteredTeams.map((team) => {
+              const ev = evaluations[team.team_id]
+              const statusLabel = ev?.assignment_status || 'SUBMITTED'
+              const isEditing = editingTeamId === team.team_id
+              return (
               <div
                 key={team.team_id}
                 className="rounded-2xl border border-slate-200 bg-[#F5F7FC]/60 overflow-hidden"
@@ -354,14 +484,164 @@ export default function FacultyDashboardPage() {
                     <span className="text-xs font-semibold text-slate-600">
                       {team.group_name}
                     </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        statusLabel === 'APPROVED'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : statusLabel === 'NEEDS_REVISION'
+                          ? 'bg-red-100 text-red-800'
+                          : statusLabel === 'UNDER_REVIEW'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-blue-100 text-blue-800'
+                      }`}
+                    >
+                      {statusLabel.replace('_', ' ')}
+                    </span>
                   </div>
-                  <p className="text-xs text-slate-500">
-                    Leader:{' '}
-                    <strong className="text-[#010D47]">
-                      {team.leader_name} ({team.leader_registration_number})
-                    </strong>
-                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <p className="text-xs text-slate-500">
+                      Leader:{' '}
+                      <strong className="text-[#010D47]">
+                        {team.leader_name} ({team.leader_registration_number})
+                      </strong>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isEditing ? setEditingTeamId(null) : openEvaluationEditor(team)
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#010D47]/25 bg-[#F5F7FC] px-3 py-1.5 text-xs font-bold text-[#010D47] hover:bg-[#010D47] hover:text-white transition cursor-pointer"
+                    >
+                      <ClipboardEdit className="h-3.5 w-3.5" />
+                      {isEditing ? 'Close' : 'Evaluate / Status'}
+                    </button>
+                  </div>
                 </div>
+
+                {/* Assignment Submission & Evaluation Summary */}
+                {(ev?.project_title || ev?.submission_url || ev?.evaluation_marks !== undefined && ev?.evaluation_marks !== null || ev?.evaluation_remarks) && (
+                  <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 text-xs text-slate-700 flex flex-wrap items-center gap-x-5 gap-y-1">
+                    {ev?.project_title && (
+                      <span>
+                        <strong>Project:</strong> {ev.project_title}
+                      </span>
+                    )}
+                    {ev?.submission_url && (
+                      <a
+                        href={ev.submission_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-bold text-blue-700 hover:underline"
+                      >
+                        Submission Link <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    {ev?.evaluation_marks !== null && ev?.evaluation_marks !== undefined && (
+                      <span>
+                        <strong>Marks:</strong> {ev.evaluation_marks} / 100
+                      </span>
+                    )}
+                    {ev?.evaluation_remarks && (
+                      <span>
+                        <strong>Remarks:</strong> {ev.evaluation_remarks}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {isEditing && (
+                  <form
+                    onSubmit={(e) => handleSaveEvaluation(e, team.team_id)}
+                    className="bg-white p-4 border-b border-slate-200 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                  >
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Assignment Status
+                      </label>
+                      <select
+                        value={evalDraft.assignment_status}
+                        onChange={(e) =>
+                          setEvalDraft((d) => ({ ...d, assignment_status: e.target.value }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      >
+                        <option value="NOT_SUBMITTED">Not Submitted</option>
+                        <option value="SUBMITTED">Submitted</option>
+                        <option value="UNDER_REVIEW">Under Review</option>
+                        <option value="NEEDS_REVISION">Needs Revision</option>
+                        <option value="APPROVED">Approved</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Marks (0–100)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.5"
+                        value={evalDraft.evaluation_marks}
+                        onChange={(e) =>
+                          setEvalDraft((d) => ({ ...d, evaluation_marks: e.target.value }))
+                        }
+                        placeholder="e.g., 85"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Project Title
+                      </label>
+                      <input
+                        type="text"
+                        value={evalDraft.project_title}
+                        onChange={(e) =>
+                          setEvalDraft((d) => ({ ...d, project_title: e.target.value }))
+                        }
+                        placeholder="Optional project title"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Submission URL
+                      </label>
+                      <input
+                        type="url"
+                        value={evalDraft.submission_url}
+                        onChange={(e) =>
+                          setEvalDraft((d) => ({ ...d, submission_url: e.target.value }))
+                        }
+                        placeholder="https://..."
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Evaluation Remarks
+                      </label>
+                      <input
+                        type="text"
+                        value={evalDraft.evaluation_remarks}
+                        onChange={(e) =>
+                          setEvalDraft((d) => ({ ...d, evaluation_remarks: e.target.value }))
+                        }
+                        placeholder="Feedback or review comments"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="flex items-end justify-end gap-2">
+                      <button
+                        type="submit"
+                        disabled={savingEval}
+                        className="w-full btn-primary py-2 text-xs"
+                      >
+                        {savingEval ? 'Saving...' : 'Save Evaluation'}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
@@ -442,7 +722,7 @@ export default function FacultyDashboardPage() {
                   </table>
                 </div>
               </div>
-            ))}
+            )})}
           </div>
         )}
       </div>

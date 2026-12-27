@@ -713,6 +713,11 @@ export const api = {
     }),
   getFacultyPortalMe: () => request('/api/faculty/me'),
   getFacultyPortalDashboard: () => request('/api/faculty/dashboard'),
+  updateFacultyTeamEvaluation: (teamId, payload) =>
+    request(`/api/faculty/teams/${teamId}/evaluation`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
   getFacultyAccounts: () => request('/api/admin/faculty/accounts'),
   createFacultyAccount: (payload) =>
     request('/api/admin/faculty/accounts', {
