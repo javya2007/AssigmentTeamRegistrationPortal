@@ -122,6 +122,8 @@ class Settings(BaseSettings):
 
     def _raw_database_url(self) -> str:
         raw = self.DATABASE_URL.strip()
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ('"', "'"):
+            raw = raw[1:-1].strip()
         if raw:
             return raw
         if self.is_production:
@@ -133,7 +135,32 @@ class Settings(BaseSettings):
 
     def validate_database_config(self) -> URL:
         raw = self._raw_database_url()
-        parsed = make_url(raw)
+        try:
+            parsed = make_url(raw)
+        except Exception as exc:
+            raise RuntimeError(
+                "Invalid DATABASE_URL format. Expected postgresql://user:pass@host:port/dbname."
+            ) from exc
+
+        driver = (parsed.drivername or "").strip().lower()
+        allowed_pg_drivers = (
+            "postgres",
+            "postgresql",
+            "postgresql+pg8000",
+            "postgresql+psycopg2",
+            "postgresql+psycopg",
+        )
+        allowed_drivers = (
+            allowed_pg_drivers
+            if self.is_production
+            else (*allowed_pg_drivers, "sqlite", "sqlite+pysqlite")
+        )
+        if driver not in allowed_drivers:
+            raise RuntimeError(
+                f"Invalid DATABASE_URL scheme '{driver or 'empty'}'. "
+                "Expected 'postgresql://', 'postgres://', or 'postgresql+pg8000://'."
+            )
+
         host = (parsed.host or "").strip().lower()
         if self.is_production and host in (
             "",
@@ -151,7 +178,7 @@ class Settings(BaseSettings):
     @property
     def sqlalchemy_database_url(self) -> URL:
         parsed = self.validate_database_config()
-        driver = parsed.drivername.lower()
+        driver = (parsed.drivername or "").strip().lower()
         if driver in ("postgres", "postgresql", "postgresql+psycopg2", "postgresql+psycopg"):
             driver = "postgresql+pg8000"
         filtered_query = {
@@ -231,7 +258,10 @@ class Settings(BaseSettings):
                 raw_items.extend(source.split(","))
 
         if self.is_production:
-            raw_items.append("https://rgmcseassignment.up.railway.app")
+            raw_items.extend([
+                "https://rgmcseassignment.up.railway.app",
+                "https://assignment-team-registration-portal.up.railway.app",
+            ])
             public_domain = (os.getenv("RAILWAY_PUBLIC_DOMAIN") or "").strip()
             if public_domain:
                 raw_items.append(f"https://{public_domain}")
@@ -240,6 +270,7 @@ class Settings(BaseSettings):
                 "http://localhost:5173",
                 "http://127.0.0.1:5173",
                 "https://rgmcseassignment.up.railway.app",
+                "https://assignment-team-registration-portal.up.railway.app",
             ])
 
         seen: list[str] = []
