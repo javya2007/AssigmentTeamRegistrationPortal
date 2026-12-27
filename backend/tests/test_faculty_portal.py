@@ -101,10 +101,10 @@ def test_faculty_portal_auth_and_rbac_workflow(client: TestClient):
     )
     assert bad_login.status_code == 401
 
-    # 3. Log in using initial password rgm@123
+    # 3. Log in using initial password rgm@123 (including uppercase username normalization)
     login_resp = client.post(
         "/api/faculty/login",
-        json={"username": "sravankumarreddy@rgmcet.edu.in", "password": "rgm@123"},
+        json={"username": "  SRAVANKUMARREDDY@RGMCET.EDU.IN  ", "password": "rgm@123"},
     )
     assert login_resp.status_code == 200, login_resp.text
     login_data = login_resp.json()

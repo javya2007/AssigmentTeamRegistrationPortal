@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     DEFAULT_ADMIN_FULL_NAME: str = "Portal Administrator"
     DEFAULT_ADMIN_PASSWORD: str = "Admin@Portal2026"
     DEFAULT_FACULTY_INITIAL_PASSWORD: str = "rgm@123"
+    TEST_FACULTY_EMAIL: str = "mskreddy@rgmcet.edu.in"
+    TEST_FACULTY_NAME: str = "M. S. K. Reddy"
+    TEST_FACULTY_PASSWORD: str = ""
 
     # Database Connection Pooling & Timeouts (safe within PostgreSQL max_connections=100)
     DB_POOL_SIZE: int = 10

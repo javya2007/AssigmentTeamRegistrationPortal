@@ -32,7 +32,7 @@ from app.database import (
     get_db,
     verify_database_connection,
 )
-from app.routers import admin, auth, faculty, faculty_portal, students, teams
+from app.routers import admin, auth, faculty, faculty_portal, portal_data, students, teams
 from app.schemas import PortalAvailabilityResponse
 from app.seed import ensure_seed_data
 from app.services.email_service import (
@@ -237,6 +237,7 @@ app.include_router(teams.router)
 app.include_router(admin.router)
 app.include_router(faculty.router)
 app.include_router(faculty_portal.router)
+app.include_router(portal_data.router)
 
 
 _FRONTEND_DIST_DIR = (

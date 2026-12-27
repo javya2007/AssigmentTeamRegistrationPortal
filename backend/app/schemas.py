@@ -38,6 +38,11 @@ class StudentLoginRequest(BaseModel):
     registration_number: str = Field(..., min_length=4, max_length=32)
     password: str = Field(..., min_length=4, max_length=128)
 
+    @field_validator("password")
+    @classmethod
+    def trim_password(cls, v: str) -> str:
+        return v.strip()
+
     @field_validator("registration_number")
     @classmethod
     def clean_reg_no(cls, v: str) -> str:

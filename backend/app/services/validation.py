@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 SECTION_TO_GROUP: dict[str, str] = {
@@ -271,20 +271,45 @@ def parse_dob_ddmmyyyy(value: str) -> date:
     return parsed
 
 
-def parse_flexible_dob(value: str | date | datetime) -> date:
+def parse_flexible_dob(value: str | date | datetime | int | float) -> date:
     if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    raw = str(value).strip()
-    for fmt in ("%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y", "%Y/%m/%d"):
-        try:
-            return datetime.strptime(raw, fmt).date()
-        except ValueError:
-            continue
-    raise ValueError(
-        f"Invalid date of birth '{raw}'. Expected DD-MM-YYYY or YYYY-MM-DD."
-    )
+        parsed = value.date()
+    elif isinstance(value, date):
+        parsed = value
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        serial = int(value)
+        if 15000 <= serial <= 60000:
+            parsed = date(1899, 12, 30) + timedelta(days=serial)
+        else:
+            raise ValueError(f"Invalid Excel date serial '{value}'.")
+    else:
+        raw = str(value).strip()
+        if not raw:
+            raise ValueError("Missing date of birth.")
+        # Handle Excel serial passed as string (e.g. "38500" or "38500.0")
+        if re.fullmatch(r"\d{5}(?:\.0+)?", raw):
+            serial = int(float(raw))
+            if 15000 <= serial <= 60000:
+                parsed = date(1899, 12, 30) + timedelta(days=serial)
+                if parsed > date.today():
+                    raise ValueError("Date of birth cannot be in the future.")
+                return parsed
+        date_part = raw.split()[0] if " " in raw else raw
+        parsed = None
+        for fmt in ("%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y", "%Y/%m/%d", "%d.%m.%Y", "%Y.%m.%d"):
+            try:
+                parsed = datetime.strptime(date_part, fmt).date()
+                break
+            except ValueError:
+                continue
+        if parsed is None:
+            raise ValueError(
+                f"Invalid date of birth '{raw}'. Expected DD-MM-YYYY, DD/MM/YYYY, or YYYY-MM-DD."
+            )
+
+    if parsed > date.today():
+        raise ValueError("Date of birth cannot be in the future.")
+    return parsed
 
 
 def format_dob_ddmmyyyy(dob: date) -> str:

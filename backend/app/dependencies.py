@@ -1,5 +1,6 @@
 from fastapi import Cookie, Depends, Header, HTTPException, status
 import jwt
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -103,7 +104,10 @@ def get_current_faculty(
     username = (payload.get("sub") or "").strip().lower()
     faculty_account = (
         db.query(FacultyAccount)
-        .filter(FacultyAccount.username == username, FacultyAccount.is_active.is_(True))
+        .filter(
+            func.lower(FacultyAccount.username) == username,
+            FacultyAccount.is_active.is_(True),
+        )
         .first()
     )
     if faculty_account is None:

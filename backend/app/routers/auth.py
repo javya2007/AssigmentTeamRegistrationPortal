@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -20,7 +21,7 @@ from app.security import (
     verify_secret,
 )
 from app.services.server_management_service import ensure_student_portal_available
-from app.services.validation import DOB_REGEX, parse_dob_ddmmyyyy
+from app.services.validation import parse_flexible_dob
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 settings = get_settings()
@@ -73,18 +74,12 @@ def student_login(
         )
 
     dob_input = payload.password.strip()
-    if not DOB_REGEX.match(dob_input):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Enter your Date of Birth in DD/MM/YYYY format.",
-        )
-
     try:
-        parsed_dob = parse_dob_ddmmyyyy(dob_input)
+        parsed_dob = parse_flexible_dob(dob_input)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
+            detail="Enter your Date of Birth in DD/MM/YYYY, DD-MM-YYYY, or YYYY-MM-DD format.",
         ) from exc
 
     if parsed_dob != student.date_of_birth:
@@ -193,7 +188,7 @@ def faculty_login(
 ):
     faculty_account = (
         db.query(FacultyAccount)
-        .filter(FacultyAccount.username == payload.username)
+        .filter(func.lower(FacultyAccount.username) == payload.username)
         .first()
     )
     if (
@@ -347,7 +342,7 @@ def get_me(
         faculty_account = (
             db.query(FacultyAccount)
             .filter(
-                FacultyAccount.username == str(sub).strip().lower(),
+                func.lower(FacultyAccount.username) == str(sub).strip().lower(),
                 FacultyAccount.is_active.is_(True),
             )
             .first()

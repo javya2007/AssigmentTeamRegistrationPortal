@@ -1,11 +1,12 @@
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.cache import cache_clear
 from app.config import get_settings
 from app.database import SessionLocal
-from app.models import Admin, PortalServerConfig, TeamCounter
+from app.models import Admin, FacultyAccount, PortalServerConfig, TeamCounter
 from app.security import hash_secret
-from app.services.validation import TEAM_BATCH_COUNTER_KEY, TEAM_BATCH_PREFIX
+from app.services.validation import TEAM_BATCH_COUNTER_KEY, TEAM_BATCH_PREFIX, is_valid_email
 
 settings = get_settings()
 
@@ -53,6 +54,30 @@ def ensure_seed_data(db: Session) -> None:
                 portal_status="RUNNING",
             )
         )
+
+    test_fac_email = (settings.TEST_FACULTY_EMAIL or "").strip().lower()
+    if test_fac_email and is_valid_email(test_fac_email) and test_fac_email.endswith("@rgmcet.edu.in"):
+        existing_test_faculty = (
+            db.query(FacultyAccount)
+            .filter(func.lower(FacultyAccount.username) == test_fac_email)
+            .first()
+        )
+        if existing_test_faculty is None:
+            test_pw = (
+                settings.TEST_FACULTY_PASSWORD.strip()
+                or settings.DEFAULT_FACULTY_INITIAL_PASSWORD
+            )
+            db.add(
+                FacultyAccount(
+                    faculty_id=None,
+                    faculty_name=(settings.TEST_FACULTY_NAME or "Faculty Test User").strip(),
+                    username=test_fac_email,
+                    password_hash=hash_secret(test_pw),
+                    role="faculty",
+                    is_active=True,
+                    must_change_password=True,
+                )
+            )
 
     db.commit()
 
