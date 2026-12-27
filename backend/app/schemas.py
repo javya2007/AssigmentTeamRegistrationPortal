@@ -292,6 +292,7 @@ class TeamMemberInput(BaseModel):
 
 class TeamSubmitRequest(BaseModel):
     team_number: str | None = Field(default=None, max_length=20)
+    faculty_id: int | None = Field(default=None, ge=1)
     team_size: int = Field(..., ge=2, le=4)
     members: list[TeamMemberInput]
     terms_accepted: bool
@@ -571,7 +572,12 @@ class TeamResponse(BaseModel):
     allocated_faculty_id: int | None = None
     allocated_faculty_name: str | None = None
     allocated_faculty_code: str | None = None
+    allocated_faculty_email: str | None = None
     is_locked: bool
+    approval_status: str = "PENDING"
+    approved_at: datetime | None = None
+    rejected_at: datetime | None = None
+    rejection_reason: str | None = None
     submitted_at: datetime
     members: list[TeamMemberResponse]
     terms_acceptance: TermsAcceptanceResponse | None = None
@@ -955,6 +961,12 @@ class FacultySummaryItem(BaseModel):
     max_teams: int = 4
     allocated_teams: int = 0
     remaining_slots: int = 4
+    ii_year_capacity: int | None = None
+    iii_year_capacity: int | None = None
+    ii_year_assigned_students: int = 0
+    iii_year_assigned_students: int = 0
+    is_eligible_for_selection: bool = True
+    assisting_faculty_note: str | None = None
     subjects: list[FacultySubjectItem] = []
     created_at: datetime
     updated_at: datetime
@@ -969,6 +981,10 @@ class FacultyAllocatedTeamItem(BaseModel):
     leader_name: str
     leader_registration_number: str
     is_locked: bool
+    approval_status: str = "PENDING"
+    approved_at: datetime | None = None
+    rejected_at: datetime | None = None
+    rejection_reason: str | None = None
     allocated_by: str
     allocated_at: datetime
     submitted_at: datetime
@@ -1174,10 +1190,26 @@ class FacultyGuideOptionItem(BaseModel):
     name: str
     department: str
     designation: str | None = None
+    academic_year: str = "III Year"
+    total_capacity: int = 0
+    assigned_students: int = 0
     max_teams: int
     allocated_teams: int
     remaining_slots: int
+    can_accommodate: bool = True
     is_full: bool
+
+
+class FacultySlotsImportResponse(BaseModel):
+    total_rows_read: int
+    eligible_count: int
+    no_slots_count: int
+    imported_count: int
+    updated_count: int
+    unchanged_count: int
+    ii_year_total_capacity: int
+    iii_year_total_capacity: int
+    excluded_no_slots_names: list[str] = []
 
 
 class FacultyGuideSelectionInfo(BaseModel):
@@ -1194,6 +1226,7 @@ class FacultyGuideSelectionInfo(BaseModel):
 class StudentFacultyGuideStatusResponse(BaseModel):
     server_available: bool
     already_selected: bool
+    academic_year: str = "III Year"
     message: str | None = None
     team: TeamResponse
     selection: FacultyGuideSelectionInfo | None = None
@@ -1210,9 +1243,21 @@ class StudentFacultyGuideSelectResponse(BaseModel):
     selection: FacultyGuideSelectionInfo
 
 
+_FACULTY_EMAIL_RE = re.compile(r"^[a-z0-9._%+-]+@rgmcet\.edu\.in$")
+
+
+def _validate_rgmcet_email(value: str) -> str:
+    cleaned = (value or "").strip().lower()
+    if not _FACULTY_EMAIL_RE.match(cleaned):
+        raise ValueError("Faculty email must be a valid @rgmcet.edu.in address.")
+    return cleaned
+
+
 class FacultyAccountCreateRequest(BaseModel):
     faculty_id: int | None = Field(default=None, ge=1)
     faculty_name: str | None = Field(default=None, min_length=2, max_length=150)
+    email: str | None = Field(default=None, max_length=255)
+    designation: str | None = Field(default=None, max_length=120)
     initial_password: str | None = Field(default=None, min_length=6, max_length=128)
 
     @model_validator(mode="after")
@@ -1221,9 +1266,36 @@ class FacultyAccountCreateRequest(BaseModel):
             raise ValueError("Provide either faculty_id or faculty_name.")
         if self.faculty_name:
             self.faculty_name = normalize_name(self.faculty_name)
+        if self.email is not None and self.email.strip():
+            self.email = _validate_rgmcet_email(self.email)
+        else:
+            self.email = None
+        if self.designation is not None:
+            self.designation = self.designation.strip() or None
         if self.initial_password is not None and not self.initial_password.strip():
             self.initial_password = None
         return self
+
+
+class FacultyAccountEmailUpdateRequest(BaseModel):
+    email: str = Field(..., max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        return _validate_rgmcet_email(v)
+
+
+class FacultyAccountPasswordUpdateRequest(BaseModel):
+    new_password: str | None = Field(default=None, min_length=6, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def clean_password(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned or None
 
 
 class FacultyAccountItem(BaseModel):
@@ -1231,6 +1303,7 @@ class FacultyAccountItem(BaseModel):
     faculty_id: int | None = None
     faculty_code: str | None = None
     faculty_name: str
+    designation: str | None = None
     username: str
     role: str
     is_active: bool
@@ -1273,6 +1346,48 @@ class TeamEvaluationUpdateRequest(BaseModel):
     submission_url: str | None = Field(default=None, max_length=500)
     evaluation_marks: float | None = Field(default=None, ge=0, le=100)
     evaluation_remarks: str | None = Field(default=None, max_length=2000)
+
+
+class TeamRejectRequest(BaseModel):
+    rejection_reason: str = Field(..., min_length=3, max_length=1000)
+
+    @field_validator("rejection_reason")
+    @classmethod
+    def clean_reason(cls, v: str) -> str:
+        cleaned = " ".join(v.strip().split())
+        if len(cleaned) < 3:
+            raise ValueError("Rejection reason must be at least 3 characters.")
+        return cleaned
+
+
+class TeamApprovalDecisionResponse(BaseModel):
+    ok: bool = True
+    message: str
+    team_id: int
+    team_number: str
+    approval_status: str
+    approved_at: datetime | None = None
+    rejected_at: datetime | None = None
+    rejection_reason: str | None = None
+
+
+class AdminFacultyApprovalSummary(BaseModel):
+    faculty_id: int
+    faculty_name: str
+    faculty_code: str
+    pending_count: int = 0
+    approved_count: int = 0
+    rejected_count: int = 0
+    total_assigned: int = 0
+
+
+class AdminTeamApprovalsResponse(BaseModel):
+    total_teams: int
+    pending_count: int
+    approved_count: int
+    rejected_count: int
+    faculty_summary: list[AdminFacultyApprovalSummary] = []
+    teams: list[TeamResponse] = []
 
 
 class FacultyPortalDashboardResponse(BaseModel):

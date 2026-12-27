@@ -121,9 +121,5 @@ def get_current_faculty(
 def get_current_faculty_ready(
     faculty_account: FacultyAccount = Depends(get_current_faculty),
 ) -> FacultyAccount:
-    if faculty_account.must_change_password:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Password change required on first login before accessing the Faculty Dashboard.",
-        )
+    # Password change on initial login is optional; active faculty can access the portal directly.
     return faculty_account

@@ -198,6 +198,55 @@ def ensure_faculty_evaluation_schema(target_engine=None) -> None:
         logging.getLogger(__name__).exception("ensure_faculty_evaluation_schema check failed")
 
 
+def ensure_faculty_capacity_schema(target_engine=None) -> None:
+    """Idempotently add year-wise student capacity columns to faculties if missing."""
+    eng = target_engine or engine
+    import_all_models()
+
+    try:
+        with eng.begin() as conn:
+            insp = inspect(conn)
+            if "faculties" in set(insp.get_table_names()):
+                existing_cols = {c["name"] for c in insp.get_columns("faculties")}
+                col_ddls = {
+                    "ii_year_capacity": "INTEGER",
+                    "iii_year_capacity": "INTEGER",
+                    "is_eligible_for_selection": "BOOLEAN NOT NULL DEFAULT true",
+                    "assisting_faculty_note": "VARCHAR(255)",
+                }
+                for col_name, ddl in col_ddls.items():
+                    if col_name not in existing_cols:
+                        conn.execute(text(f"ALTER TABLE faculties ADD COLUMN {col_name} {ddl}"))
+    except Exception:
+        logging.getLogger(__name__).exception("ensure_faculty_capacity_schema check failed")
+
+
+def ensure_team_approval_schema(target_engine=None) -> None:
+    """Idempotently add approval workflow columns to teams if missing."""
+    eng = target_engine or engine
+    import_all_models()
+
+    try:
+        with eng.begin() as conn:
+            insp = inspect(conn)
+            if "teams" in set(insp.get_table_names()):
+                existing_cols = {c["name"] for c in insp.get_columns("teams")}
+                ts_type = "TIMESTAMP WITH TIME ZONE" if eng.dialect.name == "postgresql" else "DATETIME"
+                col_ddls = {
+                    "approval_status": "VARCHAR(20) NOT NULL DEFAULT 'PENDING'",
+                    "approved_by": "INTEGER",
+                    "approved_at": ts_type,
+                    "rejected_by": "INTEGER",
+                    "rejected_at": ts_type,
+                    "rejection_reason": "TEXT",
+                }
+                for col_name, ddl in col_ddls.items():
+                    if col_name not in existing_cols:
+                        conn.execute(text(f"ALTER TABLE teams ADD COLUMN {col_name} {ddl}"))
+    except Exception:
+        logging.getLogger(__name__).exception("ensure_team_approval_schema check failed")
+
+
 _SCHEMA_CHECK_TTL_SECONDS = 30.0
 _last_schema_ok_at: float = 0.0
 _last_schema_missing: list[str] = list(REQUIRED_TABLES)
@@ -279,3 +328,16 @@ def get_db() -> Generator[Session, None, None]:
 
 def dispose_engine() -> None:
     engine.dispose()
+
+
+def get_pool_status() -> dict[str, int]:
+    pool = engine.pool
+    try:
+        return {
+            "pool_size": int(pool.size()),
+            "checked_in": int(pool.checkedin()),
+            "checked_out": int(pool.checkedout()),
+            "overflow": int(pool.overflow()),
+        }
+    except Exception:
+        return {"pool_size": 0, "checked_in": 0, "checked_out": 0, "overflow": 0}

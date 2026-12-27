@@ -28,9 +28,12 @@ from app.database import (
     engine,
     ensure_email_schema,
     ensure_faculty_auth_schema,
+    ensure_faculty_capacity_schema,
     ensure_faculty_evaluation_schema,
     ensure_student_batch_schema,
+    ensure_team_approval_schema,
     get_db,
+    get_pool_status,
     verify_database_connection,
 )
 from app.routers import admin, auth, faculty, faculty_portal, portal_data, students, teams
@@ -82,6 +85,8 @@ async def lifespan(_app: FastAPI):
         ensure_faculty_auth_schema(engine)
         ensure_student_batch_schema(engine)
         ensure_faculty_evaluation_schema(engine)
+        ensure_faculty_capacity_schema(engine)
+        ensure_team_approval_schema(engine)
         if settings.AUTO_SEED_ON_STARTUP:
             try:
                 with SessionLocal() as db:
@@ -276,6 +281,7 @@ def _build_health_response():
             "status": "ok",
             "database": "connected",
             "target": status_info["target"],
+            "pool": get_pool_status(),
         }
     return JSONResponse(
         status_code=503,

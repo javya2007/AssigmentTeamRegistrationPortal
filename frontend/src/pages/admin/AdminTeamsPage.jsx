@@ -15,6 +15,8 @@ export default function AdminTeamsPage() {
 
   const [sizeFilter, setSizeFilter] = useState('')
   const [sectionFilter, setSectionFilter] = useState('')
+  const [approvalFilter, setApprovalFilter] = useState('')
+  const [approvalSummary, setApprovalSummary] = useState(null)
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -38,13 +40,24 @@ export default function AdminTeamsPage() {
     setLoading(true)
     setError('')
     try {
-      const data = await api.getAdminTeams({
-        team_size: sizeFilter,
-        section: sectionFilter,
-        search: debouncedSearch.trim(),
-        page,
-        page_size: 20,
-      })
+      const [data, approvalsData] = await Promise.all([
+        api.getAdminTeams({
+          team_size: sizeFilter,
+          section: sectionFilter,
+          search: debouncedSearch.trim(),
+          page,
+          page_size: 20,
+        }),
+        api.getAdminTeamApprovals().catch(() => null),
+      ])
+      if (approvalsData && typeof approvalsData.total_teams === 'number') {
+        setApprovalSummary({
+          total: approvalsData.total_teams,
+          pending: approvalsData.pending_count ?? 0,
+          approved: approvalsData.approved_count ?? 0,
+          rejected: approvalsData.rejected_count ?? 0,
+        })
+      }
       if (Array.isArray(data)) {
         setTeams(data)
         setTotalPages(1)
@@ -130,7 +143,23 @@ export default function AdminTeamsPage() {
         </div>
       </div>
 
-      <div className="portal-card grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+      {approvalSummary && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            { label: 'Total Teams', val: approvalSummary.total ?? 0, tone: 'bg-slate-50 border-slate-200 text-[#010D47]' },
+            { label: 'Pending Approval', val: approvalSummary.pending ?? 0, tone: 'bg-amber-50 border-amber-200 text-amber-800' },
+            { label: 'Approved Teams', val: approvalSummary.approved ?? 0, tone: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+            { label: 'Rejected Teams', val: approvalSummary.rejected ?? 0, tone: 'bg-red-50 border-red-200 text-red-800' },
+          ].map((item) => (
+            <div key={item.label} className={`rounded-2xl border p-3.5 ${item.tone}`}>
+              <p className="text-[11px] font-bold uppercase opacity-80">{item.label}</p>
+              <p className="mt-1 text-2xl font-black">{item.val}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="portal-card grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="relative lg:col-span-2">
           <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-3" />
           <input
@@ -171,6 +200,17 @@ export default function AdminTeamsPage() {
             </option>
           ))}
         </select>
+
+        <select
+          value={approvalFilter}
+          onChange={(e) => setApprovalFilter(e.target.value)}
+          className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+        >
+          <option value="">All Approval Statuses</option>
+          <option value="PENDING">Pending Approval</option>
+          <option value="APPROVED">Approved</option>
+          <option value="REJECTED">Rejected</option>
+        </select>
       </div>
 
       {clearNotice && <AlertBanner type="success">{clearNotice}</AlertBanner>}
@@ -182,26 +222,46 @@ export default function AdminTeamsPage() {
         <>
           {/* Mobile Team Cards (< 768px) */}
           <div className="md:hidden space-y-3">
-            {teams.length === 0 ? (
+            {teams.filter((t) => !approvalFilter || (t.approval_status || 'PENDING').toUpperCase() === approvalFilter).length === 0 ? (
               <div className="portal-card p-6 text-center text-sm text-slate-500">
                 No teams match the selected filters.
               </div>
             ) : (
-              teams.map((team) => (
+              teams
+                .filter((t) => !approvalFilter || (t.approval_status || 'PENDING').toUpperCase() === approvalFilter)
+                .map((team) => {
+                const approvalStatus = (team.approval_status || 'PENDING').toUpperCase()
+                return (
                 <div key={team.id} className="portal-card p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-base font-extrabold text-[#010D47]">
                         {team.team_number}
                       </span>
-                      <span className="ml-2 text-xs font-semibold text-slate-500">
+                      <span className="text-xs font-semibold text-slate-500">
                         • {team.team_size} Members
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          approvalStatus === 'APPROVED'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : approvalStatus === 'REJECTED'
+                            ? 'bg-red-100 text-red-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {approvalStatus}
                       </span>
                     </div>
                     <span className="text-xs text-slate-500">
                       {new Date(team.submitted_at).toLocaleDateString()}
                     </span>
                   </div>
+                  {approvalStatus === 'REJECTED' && team.rejection_reason && (
+                    <div className="rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] text-red-800">
+                      <strong>Reason:</strong> {team.rejection_reason}
+                    </div>
+                  )}
                   <div className="text-xs">
                     <span className="font-semibold text-slate-500">Leader:</span>{' '}
                     <span className="font-bold text-[#010D47]">{team.leader_name}</span>{' '}
@@ -210,7 +270,14 @@ export default function AdminTeamsPage() {
                   <div className="text-xs">
                     <span className="font-semibold text-slate-500">Faculty Mentor:</span>{' '}
                     {team.allocated_faculty_name ? (
-                      <span className="font-bold text-emerald-700">{team.allocated_faculty_name}</span>
+                      <span className="font-bold text-emerald-700">
+                        {team.allocated_faculty_name}
+                        {team.allocated_faculty_email && (
+                          <span className="font-mono font-normal text-slate-500">
+                            {' '}({team.allocated_faculty_email})
+                          </span>
+                        )}
+                      </span>
                     ) : (
                       <span className="text-amber-700 font-semibold">Unallocated</span>
                     )}
@@ -243,7 +310,7 @@ export default function AdminTeamsPage() {
                     </button>
                   </div>
                 </div>
-              ))
+                )})
             )}
           </div>
 
@@ -263,7 +330,7 @@ export default function AdminTeamsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {teams.length === 0 ? (
+                {teams.filter((t) => !approvalFilter || (t.approval_status || 'PENDING').toUpperCase() === approvalFilter).length === 0 ? (
                   <tr>
                     <td
                       colSpan={9}
@@ -273,19 +340,42 @@ export default function AdminTeamsPage() {
                     </td>
                   </tr>
                 ) : (
-                  teams.map((team) => (
+                  teams
+                    .filter((t) => !approvalFilter || (t.approval_status || 'PENDING').toUpperCase() === approvalFilter)
+                    .map((team) => {
+                    const approvalStatus = (team.approval_status || 'PENDING').toUpperCase()
+                    return (
                     <tr key={team.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3 font-mono text-sm font-extrabold text-[#010D47]">
                         <div>{team.team_number}</div>
                         {team.allocated_faculty_name ? (
                           <div className="font-sans text-[11px] font-semibold text-emerald-700">
-                            Mentor: {team.allocated_faculty_name}
+                            <div>Mentor: {team.allocated_faculty_name}</div>
+                            {team.allocated_faculty_email && (
+                              <div className="font-mono text-[10px] font-normal text-slate-500">
+                                {team.allocated_faculty_email}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div className="font-sans text-[11px] font-medium text-amber-700">
                             Unallocated
                           </div>
                         )}
+                        <div className="mt-1">
+                          <span
+                            title={team.rejection_reason || ''}
+                            className={`inline-block rounded-full px-2 py-0.5 font-sans text-[10px] font-bold ${
+                              approvalStatus === 'APPROVED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : approvalStatus === 'REJECTED'
+                                ? 'bg-red-100 text-red-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {approvalStatus}
+                          </span>
+                        </div>
                       </td>
                       <td className="px-4 py-3 font-semibold text-slate-800">
                         {team.team_size} Members
@@ -378,7 +468,7 @@ export default function AdminTeamsPage() {
                         </div>
                       </td>
                     </tr>
-                  ))
+                  )})
                 )}
               </tbody>
             </table>

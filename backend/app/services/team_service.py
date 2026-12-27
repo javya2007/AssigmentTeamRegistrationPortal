@@ -104,6 +104,7 @@ def serialize_team(team: Team) -> TeamResponse:
 
     alloc = getattr(team, "faculty_allocation", None)
     alloc_faculty = getattr(alloc, "faculty", None) if alloc is not None else None
+    alloc_faculty_account = getattr(alloc_faculty, "account", None) if alloc_faculty is not None else None
 
     return TeamResponse(
         id=team.id,
@@ -115,7 +116,15 @@ def serialize_team(team: Team) -> TeamResponse:
         allocated_faculty_id=alloc_faculty.id if alloc_faculty else None,
         allocated_faculty_name=alloc_faculty.name if alloc_faculty else None,
         allocated_faculty_code=alloc_faculty.faculty_code if alloc_faculty else None,
+        allocated_faculty_email=(
+            (alloc_faculty_account.username if alloc_faculty_account else None)
+            or (alloc_faculty.email if alloc_faculty else None)
+        ),
         is_locked=team.is_locked,
+        approval_status=getattr(team, "approval_status", "PENDING") or "PENDING",
+        approved_at=getattr(team, "approved_at", None),
+        rejected_at=getattr(team, "rejected_at", None),
+        rejection_reason=getattr(team, "rejection_reason", None),
         submitted_at=team.submitted_at,
         members=[
             TeamMemberResponse(
@@ -144,7 +153,17 @@ def serialize_team(team: Team) -> TeamResponse:
     )
 
 
-def get_student_team(db: Session, student_id: int) -> Team | None:
+def get_student_team(
+    db: Session,
+    student_id: int,
+    registration_number: str | None = None,
+) -> Team | None:
+    condition = TeamMember.student_id == student_id
+    if registration_number:
+        norm_reg = normalize_reg_no(registration_number)
+        condition = condition | (
+            func.upper(func.trim(TeamMember.registration_number)) == norm_reg
+        )
     membership = (
         db.query(TeamMember)
         .options(
@@ -154,7 +173,7 @@ def get_student_team(db: Session, student_id: int) -> Team | None:
             joinedload(TeamMember.team).joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
         )
         .populate_existing()
-        .filter(TeamMember.student_id == student_id)
+        .filter(condition)
         .first()
     )
     return membership.team if membership is not None else None
@@ -577,8 +596,67 @@ def submit_team(
             )
         )
 
+        if req.faculty_id is not None:
+            from app.models import Faculty
+            from app.services.faculty_service import (
+                _compute_faculty_year_student_counts,
+                _resolve_academic_year_label,
+            )
+
+            fac = (
+                db.execute(select(Faculty).where(Faculty.id == req.faculty_id).with_for_update())
+                .scalars()
+                .first()
+            )
+            if fac is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Selected faculty member was not found.",
+                )
+            if fac.status != "Active" or not fac.is_eligible_for_selection:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Selected faculty member is not eligible for student selection.",
+                )
+            academic_year = _resolve_academic_year_label(leader, team)
+            year_cap = fac.ii_year_capacity if academic_year == "II Year" else fac.iii_year_capacity
+            if year_cap is None or year_cap <= 0:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Selected faculty member has no {academic_year} student slots available.",
+                )
+            year_counts = _compute_faculty_year_student_counts(db, academic_year)
+            assigned_students = year_counts.get(fac.id, 0)
+            if assigned_students + req.team_size > int(year_cap):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"Insufficient remaining {academic_year} capacity for {fac.name}: "
+                        f"{max(0, int(year_cap) - assigned_students)} student slot(s) left, "
+                        f"but your team has {req.team_size} members."
+                    ),
+                )
+            db.add(
+                FacultyTeamAllocation(
+                    faculty_id=fac.id,
+                    team_id=team.id,
+                    allocated_by=f"student:{leader.registration_number}",
+                )
+            )
+            db.add(
+                AllocationHistory(
+                    team_id=team.id,
+                    team_number=team.team_number,
+                    previous_faculty_id=None,
+                    new_faculty_id=fac.id,
+                    action="ALLOCATE",
+                    reason="Selected during team submission",
+                    changed_by=leader.registration_number,
+                )
+            )
+
         db.commit()
-        cache_delete("admin:stats:v1", "faculty:dashboard:v1")
+        cache_delete("admin:stats:v2", "faculty:dashboard:v1", "faculty:guide_roster:v1")
     except HTTPException:
         db.rollback()
         raise

@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   BookOpen,
+  CheckCircle2,
   ClipboardEdit,
+  Clock,
   Crown,
   ExternalLink,
+  Eye,
+  EyeOff,
   GraduationCap,
   KeyRound,
   Lock,
@@ -11,17 +16,23 @@ import {
   Phone,
   Search,
   ShieldCheck,
+  User,
   Users,
+  XCircle,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { api } from '../../services/api'
 import AlertBanner from '../../components/AlertBanner'
+import ConfirmDialog from '../../components/ConfirmDialog'
 
 function PasswordChangeForm({ forced = false, onSuccess, onCancel }) {
   const { changeFacultyPassword } = useAuth()
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [showCurrent, setShowCurrent] = useState(false)
+  const [showNew, setShowNew] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -90,14 +101,21 @@ function PasswordChangeForm({ forced = false, onSuccess, onCancel }) {
           </label>
           <div className="relative">
             <input
-              type="password"
+              type={showCurrent ? 'text' : 'password'}
               autoComplete="current-password"
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
               placeholder="Enter current password"
               className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 pr-10 text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/30"
             />
-            <Lock className="h-4 w-4 text-slate-400 absolute right-3.5 top-3" />
+            <button
+              type="button"
+              onClick={() => setShowCurrent((v) => !v)}
+              className="absolute right-3 top-2.5 text-slate-400 hover:text-[#010D47] cursor-pointer"
+              aria-label="Toggle current password visibility"
+            >
+              {showCurrent ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
           </div>
         </div>
 
@@ -105,28 +123,48 @@ function PasswordChangeForm({ forced = false, onSuccess, onCancel }) {
           <label className="block text-xs font-bold uppercase tracking-wide text-[#010D47] mb-1">
             New Password (min 8 characters)
           </label>
-          <input
-            type="password"
-            autoComplete="new-password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="Enter a strong personal password"
-            className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/30"
-          />
+          <div className="relative">
+            <input
+              type={showNew ? 'text' : 'password'}
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Enter a strong personal password"
+              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 pr-10 text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/30"
+            />
+            <button
+              type="button"
+              onClick={() => setShowNew((v) => !v)}
+              className="absolute right-3 top-2.5 text-slate-400 hover:text-[#010D47] cursor-pointer"
+              aria-label="Toggle new password visibility"
+            >
+              {showNew ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
         </div>
 
         <div>
           <label className="block text-xs font-bold uppercase tracking-wide text-[#010D47] mb-1">
             Confirm New Password
           </label>
-          <input
-            type="password"
-            autoComplete="new-password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            placeholder="Re-enter new password"
-            className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/30"
-          />
+          <div className="relative">
+            <input
+              type={showConfirm ? 'text' : 'password'}
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter new password"
+              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 pr-10 text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/30"
+            />
+            <button
+              type="button"
+              onClick={() => setShowConfirm((v) => !v)}
+              className="absolute right-3 top-2.5 text-slate-400 hover:text-[#010D47] cursor-pointer"
+              aria-label="Toggle confirm password visibility"
+            >
+              {showConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -135,7 +173,7 @@ function PasswordChangeForm({ forced = false, onSuccess, onCancel }) {
             disabled={submitting}
             className="btn-primary py-2.5 px-5 text-sm"
           >
-            {submitting ? 'Updating Password...' : 'Save New Password'}
+            {submitting ? 'Updating Password...' : 'Change Password'}
           </button>
           {!forced && onCancel && (
             <button
@@ -154,16 +192,30 @@ function PasswordChangeForm({ forced = false, onSuccess, onCancel }) {
 
 export default function FacultyDashboardPage() {
   const { user } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [dashboard, setDashboard] = useState(null)
+  const [myTeams, setMyTeams] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [showChangePassword, setShowChangePassword] = useState(false)
+
+  const activeSection = location.pathname.includes('/faculty/profile')
+    ? 'profile'
+    : location.pathname.includes('/faculty/assigned-teams')
+    ? 'teams'
+    : 'dashboard'
 
   // Search, filter & evaluation state
   const [teamSearch, setTeamSearch] = useState('')
   const [sizeFilter, setSizeFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
+  const [approvalTab, setApprovalTab] = useState('ALL')
+  const [approveTarget, setApproveTarget] = useState(null)
+  const [rejectTarget, setRejectTarget] = useState(null)
+  const [rejectReason, setRejectReason] = useState('')
+  const [rejectError, setRejectError] = useState('')
+  const [decidingApproval, setDecidingApproval] = useState(false)
   const [editingTeamId, setEditingTeamId] = useState(null)
   const [evalDraft, setEvalDraft] = useState({
     assignment_status: 'SUBMITTED',
@@ -175,15 +227,19 @@ export default function FacultyDashboardPage() {
   const [savingEval, setSavingEval] = useState(false)
 
   const loadDashboard = useCallback(async () => {
-    if (!user || user.must_change_password) {
+    if (!user) {
       setLoading(false)
       return
     }
     setLoading(true)
     setError('')
     try {
-      const data = await api.getFacultyPortalDashboard()
-      setDashboard(data)
+      const [dashData, teamsData] = await Promise.all([
+        api.getFacultyPortalDashboard(),
+        api.getFacultyMyTeams().catch(() => null),
+      ])
+      setDashboard(dashData)
+      setMyTeams(Array.isArray(teamsData) ? teamsData : dashData?.allocated_teams || [])
     } catch (err) {
       setError(err.message || 'Unable to load faculty dashboard.')
     } finally {
@@ -195,18 +251,42 @@ export default function FacultyDashboardPage() {
     loadDashboard()
   }, [loadDashboard])
 
-  if (user?.must_change_password) {
-    return (
-      <div className="mx-auto max-w-lg px-4 py-12">
-        <PasswordChangeForm
-          forced
-          onSuccess={() => {
-            setNotice('Password updated successfully! Welcome to the Faculty Portal.')
-          }}
-        />
-      </div>
-    )
-  }
+  const account = dashboard?.account
+  const profile = dashboard?.faculty_profile
+  const teams = myTeams ?? dashboard?.allocated_teams ?? []
+  const evaluations = dashboard?.evaluations || {}
+
+  const approvalCounts = useMemo(() => {
+    const counts = { total: teams.length, pending: 0, approved: 0, rejected: 0 }
+    for (const team of teams) {
+      const st = (team.approval_status || 'PENDING').toUpperCase()
+      if (st === 'APPROVED') counts.approved += 1
+      else if (st === 'REJECTED') counts.rejected += 1
+      else counts.pending += 1
+    }
+    return counts
+  }, [teams])
+
+  const filteredTeams = useMemo(() => {
+    const q = teamSearch.trim().toLowerCase()
+    return teams.filter((team) => {
+      const teamApproval = (team.approval_status || 'PENDING').toUpperCase()
+      if (approvalTab !== 'ALL' && teamApproval !== approvalTab) return false
+      if (sizeFilter && String(team.team_size) !== sizeFilter) return false
+      const ev = evaluations[team.team_id]
+      const currentStatus = ev?.assignment_status || 'SUBMITTED'
+      if (statusFilter && currentStatus !== statusFilter) return false
+      if (!q) return true
+      if ((team.team_number || '').toLowerCase().includes(q)) return true
+      if ((team.leader_name || '').toLowerCase().includes(q)) return true
+      if ((team.leader_registration_number || '').toLowerCase().includes(q)) return true
+      return (team.members || []).some(
+        (m) =>
+          (m.student_name || '').toLowerCase().includes(q) ||
+          (m.registration_number || '').toLowerCase().includes(q)
+      )
+    })
+  }, [teams, evaluations, approvalTab, teamSearch, sizeFilter, statusFilter])
 
   if (loading && !dashboard) {
     return (
@@ -224,29 +304,52 @@ export default function FacultyDashboardPage() {
     )
   }
 
-  const account = dashboard?.account
-  const profile = dashboard?.faculty_profile
-  const teams = dashboard?.allocated_teams || []
-  const evaluations = dashboard?.evaluations || {}
-
-  const filteredTeams = useMemo(() => {
-    const q = teamSearch.trim().toLowerCase()
-    return teams.filter((team) => {
-      if (sizeFilter && String(team.team_size) !== sizeFilter) return false
-      const ev = evaluations[team.team_id]
-      const currentStatus = ev?.assignment_status || 'SUBMITTED'
-      if (statusFilter && currentStatus !== statusFilter) return false
-      if (!q) return true
-      if ((team.team_number || '').toLowerCase().includes(q)) return true
-      if ((team.leader_name || '').toLowerCase().includes(q)) return true
-      if ((team.leader_registration_number || '').toLowerCase().includes(q)) return true
-      return (team.members || []).some(
-        (m) =>
-          (m.student_name || '').toLowerCase().includes(q) ||
-          (m.registration_number || '').toLowerCase().includes(q)
+  const handleConfirmApprove = async () => {
+    if (!approveTarget) return
+    setDecidingApproval(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await api.approveFacultyTeam(approveTarget.team_id)
+      setApproveTarget(null)
+      setNotice(
+        `Team ${res.team_number} approved successfully. Notification emails have been queued.`
       )
-    })
-  }, [teams, evaluations, teamSearch, sizeFilter, statusFilter])
+      await loadDashboard()
+    } catch (err) {
+      setError(err.message || 'Unable to approve team.')
+      setApproveTarget(null)
+    } finally {
+      setDecidingApproval(false)
+    }
+  }
+
+  const handleConfirmReject = async (e) => {
+    e.preventDefault()
+    if (!rejectTarget) return
+    const trimmed = rejectReason.trim()
+    if (trimmed.length < 5) {
+      setRejectError('Please provide a clear rejection reason (at least 5 characters).')
+      return
+    }
+    setDecidingApproval(true)
+    setRejectError('')
+    setError('')
+    setNotice('')
+    try {
+      const res = await api.rejectFacultyTeam(rejectTarget.team_id, trimmed)
+      setRejectTarget(null)
+      setRejectReason('')
+      setNotice(
+        `Team ${res.team_number} rejected. Notification emails with your reason have been queued.`
+      )
+      await loadDashboard()
+    } catch (err) {
+      setRejectError(err.message || 'Unable to reject team.')
+    } finally {
+      setDecidingApproval(false)
+    }
+  }
 
   const openEvaluationEditor = (team) => {
     const ev = evaluations[team.team_id]
@@ -346,11 +449,13 @@ export default function FacultyDashboardPage() {
               </span>
               <button
                 type="button"
-                onClick={() => setShowChangePassword((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#00FFFF]/40 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-white/20 transition"
+                onClick={() =>
+                  navigate(activeSection === 'profile' ? '/faculty/assigned-teams' : '/faculty/profile')
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#00FFFF]/40 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-white/20 transition cursor-pointer"
               >
                 <KeyRound className="h-3.5 w-3.5" />
-                Change Password
+                Profile & Security
               </button>
             </div>
           </div>
@@ -396,28 +501,199 @@ export default function FacultyDashboardPage() {
         </div>
       </div>
 
-      {showChangePassword && (
-        <PasswordChangeForm
-          onSuccess={() => {
-            setShowChangePassword(false)
-            setNotice('Password updated successfully.')
-          }}
-          onCancel={() => setShowChangePassword(false)}
-        />
+      {/* Faculty Portal Navigation Tabs */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => navigate('/faculty/dashboard')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition cursor-pointer ${
+            activeSection === 'dashboard'
+              ? 'bg-[#010D47] text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <GraduationCap className="h-4 w-4 text-[#00FFFF]" />
+          Dashboard
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/faculty/assigned-teams')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition cursor-pointer ${
+            activeSection === 'teams'
+              ? 'bg-[#010D47] text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <Users className="h-4 w-4 text-[#FF6600]" />
+          My Assigned Teams ({teams.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/faculty/profile')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition cursor-pointer ${
+            activeSection === 'profile'
+              ? 'bg-[#010D47] text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <User className="h-4 w-4 text-[#00FFFF]" />
+          Profile & Security
+        </button>
+      </div>
+
+      {activeSection === 'profile' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#010D47] text-[#00FFFF]">
+                <User className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-extrabold text-[#010D47]">
+                  Faculty Profile
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Read-only account details managed by the portal administrator.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 text-sm">
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                  Faculty Name
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={account?.faculty_name || user?.name || ''}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-[#010D47]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                  Registered Email
+                </label>
+                <input
+                  type="email"
+                  readOnly
+                  value={account?.username || user?.identifier || ''}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm text-[#010D47]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Designation
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={account?.designation || profile?.designation || 'Faculty'}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-700"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Account Status
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={account?.is_active !== false ? 'Active' : 'Inactive'}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-emerald-700"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <PasswordChangeForm
+            onSuccess={() => {
+              setNotice('Password changed successfully. Your session remains active.')
+            }}
+          />
+        </div>
       )}
 
-      {/* Allocated Teams Section */}
+      {/* My Assigned Teams Section (shown on Dashboard and My Assigned Teams views) */}
+      {(activeSection === 'teams' || activeSection === 'dashboard') && (
       <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base sm:text-lg font-extrabold text-[#010D47] flex items-center gap-2">
             <Users className="h-5 w-5 text-[#FF6600]" />
-            Allocated Student Teams ({filteredTeams.length} of {teams.length})
+            My Assigned Teams ({filteredTeams.length} of {teams.length})
           </h2>
           {profile && (
             <span className="text-xs font-semibold text-slate-500">
               Capacity: {profile.allocated_teams} / {profile.max_teams} teams
             </span>
           )}
+        </div>
+
+        {/* Approval Summary Cards */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            {
+              key: 'ALL',
+              label: 'Total Assigned Teams',
+              val: approvalCounts.total,
+              tone: 'border-slate-200 bg-[#F5F7FC] text-[#010D47]',
+            },
+            {
+              key: 'PENDING',
+              label: 'Pending Teams',
+              val: approvalCounts.pending,
+              tone: 'border-amber-200 bg-amber-50/70 text-amber-800',
+            },
+            {
+              key: 'APPROVED',
+              label: 'Approved Teams',
+              val: approvalCounts.approved,
+              tone: 'border-emerald-200 bg-emerald-50/70 text-emerald-800',
+            },
+            {
+              key: 'REJECTED',
+              label: 'Rejected Teams',
+              val: approvalCounts.rejected,
+              tone: 'border-red-200 bg-red-50/70 text-red-800',
+            },
+          ].map((card) => (
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => setApprovalTab(card.key)}
+              className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${card.tone} ${
+                approvalTab === card.key ? 'ring-2 ring-[#010D47]/30' : 'hover:opacity-90'
+              }`}
+            >
+              <p className="text-[11px] font-bold uppercase opacity-80">{card.label}</p>
+              <p className="mt-1 text-2xl font-black">{card.val}</p>
+            </button>
+          ))}
+        </div>
+
+        {/* Approval Status Tabs */}
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+          {[
+            { key: 'ALL', label: `All Teams (${approvalCounts.total})` },
+            { key: 'PENDING', label: `Pending (${approvalCounts.pending})` },
+            { key: 'APPROVED', label: `Approved (${approvalCounts.approved})` },
+            { key: 'REJECTED', label: `Rejected (${approvalCounts.rejected})` },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setApprovalTab(tab.key)}
+              className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                approvalTab === tab.key
+                  ? 'bg-[#010D47] text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         {/* Search & Filter Controls */}
@@ -459,14 +735,15 @@ export default function FacultyDashboardPage() {
         {filteredTeams.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-sm text-slate-500">
             {teams.length === 0
-              ? 'No student teams have been allocated to you yet.'
-              : 'No allocated teams match your current search/filter.'}
+              ? 'No teams have been assigned to you yet.'
+              : 'No assigned teams match your current search/filter.'}
           </div>
         ) : (
           <div className="space-y-4">
             {filteredTeams.map((team) => {
               const ev = evaluations[team.team_id]
               const statusLabel = ev?.assignment_status || 'SUBMITTED'
+              const approvalStatus = (team.approval_status || 'PENDING').toUpperCase()
               const isEditing = editingTeamId === team.team_id
               return (
               <div
@@ -483,6 +760,21 @@ export default function FacultyDashboardPage() {
                     </span>
                     <span className="text-xs font-semibold text-slate-600">
                       {team.group_name}
+                      {team.members?.[0]?.year ? ` • ${team.members[0].year}` : ''}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        approvalStatus === 'APPROVED'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : approvalStatus === 'REJECTED'
+                          ? 'bg-red-100 text-red-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {approvalStatus === 'APPROVED' && <CheckCircle2 className="h-3 w-3" />}
+                      {approvalStatus === 'REJECTED' && <XCircle className="h-3 w-3" />}
+                      {approvalStatus === 'PENDING' && <Clock className="h-3 w-3" />}
+                      {approvalStatus}
                     </span>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
@@ -498,13 +790,42 @@ export default function FacultyDashboardPage() {
                       {statusLabel.replace('_', ' ')}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <p className="text-xs text-slate-500">
                       Leader:{' '}
                       <strong className="text-[#010D47]">
                         {team.leader_name} ({team.leader_registration_number})
                       </strong>
+                      {team.submitted_at && (
+                        <span className="ml-2 text-slate-400">
+                          • {new Date(team.submitted_at).toLocaleDateString()}
+                        </span>
+                      )}
                     </p>
+                    {approvalStatus === 'PENDING' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setApproveTarget(team)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition cursor-pointer"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Approve Team
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectTarget(team)
+                            setRejectReason('')
+                            setRejectError('')
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 transition cursor-pointer"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          Reject Team
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -517,6 +838,12 @@ export default function FacultyDashboardPage() {
                     </button>
                   </div>
                 </div>
+
+                {approvalStatus === 'REJECTED' && team.rejection_reason && (
+                  <div className="bg-red-50 px-4 py-2 border-b border-red-200 text-xs text-red-800">
+                    <strong>Rejection Reason:</strong> {team.rejection_reason}
+                  </div>
+                )}
 
                 {/* Assignment Submission & Evaluation Summary */}
                 {(ev?.project_title || ev?.submission_url || ev?.evaluation_marks !== undefined && ev?.evaluation_marks !== null || ev?.evaluation_remarks) && (
@@ -726,6 +1053,83 @@ export default function FacultyDashboardPage() {
           </div>
         )}
       </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(approveTarget)}
+        title="Approve Team?"
+        message={
+          approveTarget
+            ? `Approve Team ${approveTarget.team_number} (${approveTarget.leader_name})? All team members will be notified by email.`
+            : ''
+        }
+        confirmText="Approve Team"
+        loading={decidingApproval}
+        onConfirm={handleConfirmApprove}
+        onCancel={() => {
+          if (!decidingApproval) setApproveTarget(null)
+        }}
+      />
+
+      {rejectTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmReject}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div>
+              <h3 className="text-lg font-extrabold text-[#010D47]">
+                Reject Team {rejectTarget.team_number}
+              </h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Provide a clear reason for rejecting this team. The reason will be saved and emailed to all team members.
+              </p>
+            </div>
+
+            {rejectError && <AlertBanner type="error">{rejectError}</AlertBanner>}
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wide text-[#010D47] mb-1">
+                Rejection Reason *
+              </label>
+              <textarea
+                rows={4}
+                required
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="Explain why the team is rejected (minimum 5 characters)..."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={decidingApproval}
+                onClick={() => {
+                  setRejectTarget(null)
+                  setRejectReason('')
+                  setRejectError('')
+                }}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={decidingApproval}
+                className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+              >
+                {decidingApproval ? 'Rejecting...' : 'Confirm Reject Team'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   )
 }

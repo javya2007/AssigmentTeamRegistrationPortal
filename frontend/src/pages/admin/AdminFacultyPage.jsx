@@ -12,6 +12,7 @@ import {
   History,
   KeyRound,
   Layers,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -165,10 +166,18 @@ export default function AdminFacultyPage() {
   const [accountsLoading, setAccountsLoading] = useState(false)
   const [provisioningAccounts, setProvisioningAccounts] = useState(false)
   const [accountActionId, setAccountActionId] = useState(null)
+  const [accountSearch, setAccountSearch] = useState('')
+  const [showAddAccountForm, setShowAddAccountForm] = useState(false)
   const [newAccountFacultyId, setNewAccountFacultyId] = useState('')
   const [newAccountName, setNewAccountName] = useState('')
-  const [newAccountInitialPassword, setNewAccountInitialPassword] = useState('')
+  const [newAccountEmail, setNewAccountEmail] = useState('')
+  const [newAccountDesignation, setNewAccountDesignation] = useState('')
+  const [newAccountInitialPassword, setNewAccountInitialPassword] = useState('rgm@123')
   const [creatingAccount, setCreatingAccount] = useState(false)
+  const [editEmailTarget, setEditEmailTarget] = useState(null)
+  const [editEmailValue, setEditEmailValue] = useState('')
+  const [editEmailError, setEditEmailError] = useState('')
+  const [savingEmail, setSavingEmail] = useState(false)
   const [deleteAccountTarget, setDeleteAccountTarget] = useState(null)
   const [deletingAccount, setDeletingAccount] = useState(false)
 
@@ -203,21 +212,55 @@ export default function AdminFacultyPage() {
       const payload = newAccountFacultyId
         ? { faculty_id: Number(newAccountFacultyId) }
         : { faculty_name: newAccountName.trim() }
+      if (newAccountEmail.trim()) {
+        payload.email = newAccountEmail.trim().toLowerCase()
+      }
+      if (newAccountDesignation.trim()) {
+        payload.designation = newAccountDesignation.trim()
+      }
       if (newAccountInitialPassword.trim()) {
         payload.initial_password = newAccountInitialPassword.trim()
       }
       const created = await api.createFacultyAccount(payload)
       setNotice(
-        `Created faculty login account ${created.username} (temporary password assigned; faculty must change on first login).`
+        `Created faculty login account ${created.username}. Faculty can log in using this email and the initial password.`
       )
       setNewAccountFacultyId('')
       setNewAccountName('')
-      setNewAccountInitialPassword('')
+      setNewAccountEmail('')
+      setNewAccountDesignation('')
+      setNewAccountInitialPassword('rgm@123')
+      setShowAddAccountForm(false)
       await loadFacultyAccounts()
     } catch (err) {
       setError(err.message || 'Failed to create faculty login account.')
     } finally {
       setCreatingAccount(false)
+    }
+  }
+
+  const handleSaveFacultyEmail = async (e) => {
+    e.preventDefault()
+    if (!editEmailTarget) return
+    const cleaned = editEmailValue.trim().toLowerCase()
+    if (!cleaned.endsWith('@rgmcet.edu.in')) {
+      setEditEmailError('Faculty email must end with @rgmcet.edu.in.')
+      return
+    }
+    setSavingEmail(true)
+    setEditEmailError('')
+    setError('')
+    setNotice('')
+    try {
+      const updated = await api.updateFacultyAccountEmail(editEmailTarget.id, cleaned)
+      setEditEmailTarget(null)
+      setEditEmailValue('')
+      setNotice(`Updated faculty login email to ${updated.username}.`)
+      await loadFacultyAccounts()
+    } catch (err) {
+      setEditEmailError(err.message || 'Failed to update faculty email.')
+    } finally {
+      setSavingEmail(false)
     }
   }
 
@@ -2126,98 +2169,156 @@ export default function AdminFacultyPage() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-[#010D47]">
-                  Faculty Portal Login Accounts
+                  Faculty Account Management
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Usernames are automatically generated as{' '}
-                  <code>facultyname@rgmcet.edu.in</code> (with numeric suffixes on duplicates).
-                  Faculty must change their initial temporary password on first login.
+                  Register faculty accounts, edit <code>@rgmcet.edu.in</code> emails, reset passwords (default: <code>rgm@123</code>), and manage account status.
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={provisioningAccounts}
-                onClick={handleProvisionAllAccounts}
-                className="btn-secondary py-2 px-4 text-xs"
-              >
-                <UserCheck className="h-4 w-4 text-[#00FFFF]" />
-                {provisioningAccounts
-                  ? 'Provisioning...'
-                  : 'Provision All Active Faculty'}
-              </button>
-            </div>
-
-            <form
-              onSubmit={handleCreateFacultyAccount}
-              className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-4 md:items-end"
-            >
-              <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                  Link Existing Faculty (Optional)
-                </label>
-                <select
-                  value={newAccountFacultyId}
-                  onChange={(e) => {
-                    setNewAccountFacultyId(e.target.value)
-                    if (e.target.value) setNewAccountName('')
-                  }}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="">-- Select from Faculty Master --</option>
-                  {allFacultiesForSelect.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      #{f.original_serial_number} {f.name} ({f.faculty_code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                  Or Enter Faculty Name
-                </label>
-                <input
-                  type="text"
-                  disabled={Boolean(newAccountFacultyId)}
-                  value={newAccountName}
-                  onChange={(e) => setNewAccountName(e.target.value)}
-                  placeholder="e.g., Sravankumar Reddy"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                  Initial Password (Optional)
-                </label>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={newAccountInitialPassword}
-                  onChange={(e) => setNewAccountInitialPassword(e.target.value)}
-                  placeholder="Leave blank for default"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  type="submit"
-                  disabled={creatingAccount}
-                  className="w-full btn-primary py-2.5 text-xs sm:text-sm"
+                  type="button"
+                  onClick={() => setShowAddAccountForm((v) => !v)}
+                  className="btn-primary py-2 px-4 text-xs"
                 >
                   <Plus className="h-4 w-4" />
-                  {creatingAccount ? 'Creating Account...' : 'Create Faculty Account'}
+                  {showAddAccountForm ? 'Hide Form' : 'Add Faculty Account'}
+                </button>
+                <button
+                  type="button"
+                  disabled={provisioningAccounts}
+                  onClick={handleProvisionAllAccounts}
+                  className="btn-secondary py-2 px-4 text-xs"
+                >
+                  <UserCheck className="h-4 w-4 text-[#00FFFF]" />
+                  {provisioningAccounts
+                    ? 'Provisioning...'
+                    : 'Provision All Active Faculty'}
                 </button>
               </div>
-            </form>
+            </div>
+
+            <div className="relative max-w-md">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={accountSearch}
+                onChange={(e) => setAccountSearch(e.target.value)}
+                placeholder="Search faculty accounts by name or email..."
+                className="w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 py-2 text-xs sm:text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none"
+              />
+            </div>
+
+            {showAddAccountForm && (
+              <form
+                onSubmit={handleCreateFacultyAccount}
+                className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-3 md:items-end"
+              >
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                    Existing Faculty Record
+                  </label>
+                  <select
+                    value={newAccountFacultyId}
+                    onChange={(e) => {
+                      const fid = e.target.value
+                      setNewAccountFacultyId(fid)
+                      if (fid) {
+                        const match = allFacultiesForSelect.find((f) => String(f.id) === fid)
+                        if (match) {
+                          setNewAccountName(match.name)
+                          setNewAccountDesignation(match.designation || '')
+                          if (match.email && match.email.toLowerCase().endsWith('@rgmcet.edu.in')) {
+                            setNewAccountEmail(match.email.toLowerCase())
+                          }
+                        }
+                      } else {
+                        setNewAccountName('')
+                        setNewAccountDesignation('')
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="">-- Select from Faculty Master --</option>
+                    {allFacultiesForSelect.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        #{f.original_serial_number} {f.name} ({f.faculty_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                    Faculty Name *
+                  </label>
+                  <input
+                    type="text"
+                    disabled={Boolean(newAccountFacultyId)}
+                    value={newAccountName}
+                    onChange={(e) => setNewAccountName(e.target.value)}
+                    placeholder="e.g., Sravankumar Reddy"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                    Faculty Email (@rgmcet.edu.in)
+                  </label>
+                  <input
+                    type="email"
+                    value={newAccountEmail}
+                    onChange={(e) => setNewAccountEmail(e.target.value)}
+                    placeholder="Leave blank to auto-generate"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                    Designation
+                  </label>
+                  <input
+                    type="text"
+                    value={newAccountDesignation}
+                    onChange={(e) => setNewAccountDesignation(e.target.value)}
+                    placeholder="e.g., Assistant Professor"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                    Initial Password
+                  </label>
+                  <input
+                    type="text"
+                    value={newAccountInitialPassword}
+                    onChange={(e) => setNewAccountInitialPassword(e.target.value)}
+                    placeholder="rgm@123"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <button
+                    type="submit"
+                    disabled={creatingAccount}
+                    className="w-full btn-primary py-2.5 text-xs sm:text-sm"
+                  >
+                    <Plus className="h-4 w-4" />
+                    {creatingAccount ? 'Creating Account...' : 'Create Faculty Account'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
 
           <div className="portal-card overflow-hidden">
             {accountsLoading ? (
               <div className="p-5">
-                <TableSkeleton rows={5} cols={6} />
+                <TableSkeleton rows={5} cols={7} />
               </div>
             ) : facultyAccounts.length === 0 ? (
               <div className="p-8 text-center text-sm text-slate-500">
-                No faculty portal accounts created yet. Use the form above or click{' '}
+                No faculty portal accounts created yet. Click{' '}
+                <strong>Add Faculty Account</strong> or{' '}
                 <strong>Provision All Active Faculty</strong>.
               </div>
             ) : (
@@ -2226,15 +2327,24 @@ export default function AdminFacultyPage() {
                   <thead className="bg-slate-50 font-bold uppercase text-slate-600">
                     <tr>
                       <th className="px-4 py-3 text-left">Faculty Name</th>
-                      <th className="px-4 py-3 text-left">Username</th>
-                      <th className="px-4 py-3 text-left">Code</th>
+                      <th className="px-4 py-3 text-left">Email / Username</th>
+                      <th className="px-4 py-3 text-left">Designation / Code</th>
                       <th className="px-4 py-3 text-left">Status</th>
-                      <th className="px-4 py-3 text-left">Password State</th>
+                      <th className="px-4 py-3 text-left">Created / Updated</th>
                       <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 bg-white">
-                    {facultyAccounts.map((acc) => (
+                    {facultyAccounts
+                      .filter((acc) => {
+                        const q = accountSearch.trim().toLowerCase()
+                        if (!q) return true
+                        return (
+                          (acc.faculty_name || '').toLowerCase().includes(q) ||
+                          (acc.username || '').toLowerCase().includes(q)
+                        )
+                      })
+                      .map((acc) => (
                       <tr key={acc.id}>
                         <td className="px-4 py-3 font-semibold text-[#010D47]">
                           {acc.faculty_name}
@@ -2242,8 +2352,13 @@ export default function AdminFacultyPage() {
                         <td className="px-4 py-3 font-mono text-slate-700">
                           {acc.username}
                         </td>
-                        <td className="px-4 py-3 font-mono text-slate-500">
-                          {acc.faculty_code || '—'}
+                        <td className="px-4 py-3 text-slate-600">
+                          <div>{acc.designation || '—'}</div>
+                          {acc.faculty_code && (
+                            <div className="font-mono text-[11px] text-slate-400">
+                              {acc.faculty_code}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <span
@@ -2256,21 +2371,35 @@ export default function AdminFacultyPage() {
                             {acc.is_active ? 'Active' : 'Inactive'}
                           </span>
                         </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                              acc.must_change_password
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-blue-100 text-blue-800'
-                            }`}
-                          >
-                            {acc.must_change_password
-                              ? 'Must Change on Login'
-                              : 'Personal Password Set'}
-                          </span>
+                        <td className="px-4 py-3 text-[11px] text-slate-500">
+                          <div>
+                            Created:{' '}
+                            {acc.created_at
+                              ? new Date(acc.created_at).toLocaleDateString()
+                              : '—'}
+                          </div>
+                          <div>
+                            Updated:{' '}
+                            {acc.updated_at
+                              ? new Date(acc.updated_at).toLocaleDateString()
+                              : '—'}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-2">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={accountActionId === acc.id}
+                              onClick={() => {
+                                setEditEmailTarget(acc)
+                                setEditEmailValue(acc.username)
+                                setEditEmailError('')
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-bold text-blue-800 hover:bg-blue-100 transition cursor-pointer"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit Email
+                            </button>
                             <button
                               type="button"
                               disabled={accountActionId === acc.id}
@@ -2675,6 +2804,79 @@ export default function AdminFacultyPage() {
         onCancel={() => setDeleteAccountTarget(null)}
         onConfirm={handleConfirmDeleteAccount}
       />
+
+      {/* Edit Faculty Email Modal */}
+      {editEmailTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveFacultyEmail}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div>
+              <h3 className="text-lg font-extrabold text-[#010D47]">
+                Edit Faculty Email
+              </h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Updating email for <strong>{editEmailTarget.faculty_name}</strong> preserves their faculty ID and all assigned teams.
+              </p>
+            </div>
+
+            {editEmailError && <AlertBanner type="error">{editEmailError}</AlertBanner>}
+
+            <div>
+              <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                Current Email
+              </label>
+              <input
+                type="text"
+                readOnly
+                value={editEmailTarget.username}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                New Email (@rgmcet.edu.in) *
+              </label>
+              <input
+                type="email"
+                required
+                value={editEmailValue}
+                onChange={(e) => setEditEmailValue(e.target.value)}
+                placeholder="name@rgmcet.edu.in"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={savingEmail}
+                onClick={() => {
+                  setEditEmailTarget(null)
+                  setEditEmailValue('')
+                  setEditEmailError('')
+                }}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEmail}
+                className="btn-primary px-4 py-2 text-xs"
+              >
+                {savingEmail ? 'Saving...' : 'Save Email'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   )
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, parseaddr
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 EMAIL_SUBJECT = "Assignment Team Members"
+_EMAIL_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="email-worker")
 RESEND_API_ENDPOINT = "https://api.resend.com/emails"
 VALID_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 DISALLOWED_SENDER_DOMAINS = {"gmail.com", "googlemail.com"}
@@ -1331,7 +1333,7 @@ def dispatch_team_confirmation_emails_background(team_id: int) -> None:
         finally:
             db.close()
 
-    threading.Thread(target=_worker, daemon=True).start()
+    _EMAIL_EXECUTOR.submit(_worker)
 
 
 def dispatch_faculty_allocation_emails_background(
@@ -1385,4 +1387,69 @@ def dispatch_faculty_allocation_emails_background(
         finally:
             db.close()
 
-    threading.Thread(target=_worker, daemon=True).start()
+    _EMAIL_EXECUTOR.submit(_worker)
+
+
+def dispatch_team_approval_emails_background(
+    team_id: int,
+    faculty_name: str,
+    approval_status: str,
+    rejection_reason: str | None = None,
+) -> None:
+    """Send non-blocking Resend notification to all team members on approval or rejection."""
+    if not _parse_bool_env("EMAIL_AUTO_SEND_ENABLED", settings.EMAIL_AUTO_SEND_ENABLED):
+        return
+
+    def _worker() -> None:
+        db = SessionLocal()
+        try:
+            eff = get_effective_email_config(db)
+            if not eff["resend_configured"]:
+                return
+            team = (
+                db.query(Team)
+                .options(joinedload(Team.members))
+                .filter(Team.id == team_id)
+                .first()
+            )
+            if team is None:
+                return
+            from_email = eff.get("from_email") or "noreply@college.edu"
+            from_name = eff.get("from_name") or "Assignment Team Registration Portal"
+            from_header = formataddr((from_name, from_email))
+            status_word = "Approved" if approval_status == "APPROVED" else "Rejected"
+            subject = f"Team {team.team_number} {status_word} by Faculty"
+            reason_line = (
+                f"\nRejection Reason: {rejection_reason}\n"
+                if approval_status == "REJECTED" and rejection_reason
+                else ""
+            )
+            for member in sorted(team.members, key=lambda m: m.member_order):
+                addr = (member.email or "").strip().lower()
+                if not VALID_EMAIL_RE.match(addr):
+                    continue
+                msg = EmailMessage()
+                msg["Subject"] = subject
+                msg["From"] = from_header
+                msg["To"] = addr
+                msg.set_content(
+                    f"Dear {member.student_name},\n\n"
+                    f"Your team ({team.team_number}) has been {status_word.lower()} by Faculty: {faculty_name}.\n"
+                    f"Approval Status: {approval_status}\n"
+                    f"{reason_line}\n"
+                    "Regards,\nAssignment Team Registration Portal\nCollege Administration\n"
+                )
+                try:
+                    _dispatch_via_resend(msg, eff)
+                except Exception:
+                    logger.warning(
+                        "Approval notification email failed for %s (team %s)",
+                        addr,
+                        team.team_number,
+                    )
+        except Exception:
+            logger.exception("Background approval email failed for team %s", team_id)
+        finally:
+            db.close()
+
+    _EMAIL_EXECUTOR.submit(_worker)

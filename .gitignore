@@ -54,3 +54,9 @@ frontend/.vite/
 Thumbs.db
 .vscode/
 .idea/
+
+# Python 3.12 virtual environment
+backend/.venv312/
+
+# Python 3.12 virtual environment
+backend/.venv312/

@@ -274,59 +274,71 @@ export default function FacultyGuidePage() {
                 </AlertBanner>
               ) : (
                 <>
-                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-                    {faculties.map((fac) => {
-                      const isSelected = selectedFacultyId === fac.id
-                      const disabled = fac.is_full
-                      return (
-                        <label
-                          key={fac.id}
-                          className={`relative flex flex-col justify-between rounded-2xl border p-4 transition-all ${
-                            disabled
-                              ? 'border-slate-200 bg-slate-100/80 opacity-65 cursor-not-allowed'
-                              : isSelected
-                              ? 'border-[#010D47] bg-[#F5F7FC] ring-2 ring-[#010D47] cursor-pointer shadow-sm'
-                              : 'border-slate-200 bg-white hover:border-[#010D47]/60 hover:shadow-xs cursor-pointer'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2.5">
-                            <div className="min-w-0 space-y-1">
-                              <p className="text-sm font-extrabold text-[#010D47] leading-snug">
-                                {fac.name}
-                              </p>
-                              <p className="text-[11px] font-semibold text-slate-500">
-                                {fac.department}
-                                {fac.designation ? ` • ${fac.designation}` : ''}
-                              </p>
-                            </div>
-                            <input
-                              type="radio"
-                              name="facultyGuide"
-                              value={fac.id}
-                              checked={isSelected}
-                              disabled={disabled || submitting}
-                              onChange={() => setSelectedFacultyId(fac.id)}
-                              className="mt-1 h-4 w-4 shrink-0 accent-[#010D47] cursor-pointer disabled:cursor-not-allowed"
-                            />
-                          </div>
+                  <div className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-4 sm:p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="project-faculty-select"
+                        className="block text-xs font-bold uppercase tracking-wide text-[#010D47]"
+                      >
+                        Project Faculty ({data.academic_year || 'III Year'} • Team Size: {team.team_size})
+                      </label>
+                      <span className="text-xs font-semibold text-slate-500">
+                        {faculties.filter((f) => f.can_accommodate).length} eligible faculty available
+                      </span>
+                    </div>
 
-                          <div className="mt-3 pt-2.5 border-t border-slate-200/80 flex items-center justify-between gap-2 text-[11px]">
-                            <span className="font-bold text-slate-600">
-                              Teams: {fac.allocated_teams} / {fac.max_teams}
-                            </span>
-                            {disabled ? (
-                              <span className="inline-flex rounded-full bg-red-100 border border-red-200 px-2 py-0.5 font-extrabold text-red-700">
-                                Allocation Full
-                              </span>
-                            ) : (
-                              <span className="inline-flex rounded-full bg-emerald-100 border border-emerald-200 px-2 py-0.5 font-extrabold text-emerald-800">
-                                {fac.remaining_slots} Available
-                              </span>
-                            )}
-                          </div>
-                        </label>
-                      )
-                    })}
+                    <select
+                      id="project-faculty-select"
+                      value={selectedFacultyId || ''}
+                      disabled={submitting}
+                      onChange={(e) =>
+                        setSelectedFacultyId(e.target.value ? Number(e.target.value) : null)
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-[#010D47] focus:border-[#010D47] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/30"
+                    >
+                      <option value="">Select Project Faculty</option>
+                      {faculties.map((fac) => {
+                        const labelParts = [
+                          fac.name,
+                          fac.designation || fac.department,
+                          fac.can_accommodate
+                            ? `${fac.remaining_slots} of ${fac.total_capacity} student slots left`
+                            : fac.remaining_slots > 0
+                            ? `Insufficient (${fac.remaining_slots} left, need ${team.team_size})`
+                            : 'Full (0 slots left)',
+                        ]
+                        return (
+                          <option
+                            key={fac.id}
+                            value={fac.id}
+                            disabled={!fac.can_accommodate}
+                          >
+                            {labelParts.join(' — ')}
+                          </option>
+                        )
+                      })}
+                    </select>
+
+                    {selectedFaculty && (
+                      <div className="rounded-xl border border-[#010D47]/20 bg-white p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                        <div>
+                          <p className="font-extrabold text-[#010D47] text-sm">
+                            {selectedFaculty.name}
+                          </p>
+                          <p className="text-slate-600">
+                            {selectedFaculty.designation || 'Faculty'} • {selectedFaculty.department}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="font-bold text-emerald-700">
+                            {selectedFaculty.remaining_slots} / {selectedFaculty.total_capacity} {selectedFaculty.academic_year} student slots available
+                          </p>
+                          <p className="text-slate-500">
+                            Assigning {team.team_size} student(s)
+                          </p>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-5">
@@ -345,7 +357,7 @@ export default function FacultyGuidePage() {
 
                     <button
                       type="button"
-                      disabled={!selectedFacultyId || submitting}
+                      disabled={!selectedFacultyId || !selectedFaculty?.can_accommodate || submitting}
                       onClick={() => setConfirmOpen(true)}
                       className="btn-primary py-2.5 px-6 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                     >

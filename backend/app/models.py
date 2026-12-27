@@ -108,6 +108,10 @@ class Team(Base):
             "team_size BETWEEN 2 AND 4",
             name="ck_teams_team_size",
         ),
+        CheckConstraint(
+            "approval_status IN ('PENDING', 'APPROVED', 'REJECTED')",
+            name="ck_teams_approval_status",
+        ),
         Index("ix_teams_group_size", "group_name", "team_size"),
         Index("ix_teams_submitted_at", "submitted_at"),
     )
@@ -127,6 +131,26 @@ class Team(Base):
     is_locked: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
+    approval_status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="PENDING",
+        server_default=text("'PENDING'"),
+        index=True,
+    )
+    approved_by: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    rejected_by: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="SET NULL"), nullable=True
+    )
+    rejected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -540,6 +564,14 @@ class Faculty(Base):
     four_p_teams_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_teams: Mapped[int] = mapped_column(
         Integer, nullable=False, default=4, server_default=text("4")
+    )
+    ii_year_capacity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    iii_year_capacity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_eligible_for_selection: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    assisting_faculty_note: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

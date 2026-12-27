@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import get_settings
@@ -35,7 +36,13 @@ def get_my_profile(
     membership = (
         db.query(TeamMember)
         .options(joinedload(TeamMember.team))
-        .filter(TeamMember.student_id == student.id)
+        .filter(
+            (TeamMember.student_id == student.id)
+            | (
+                func.upper(func.trim(TeamMember.registration_number))
+                == student.registration_number
+            )
+        )
         .first()
     )
     group_name = resolve_student_group_display(student.group_name, student.section)
@@ -78,7 +85,7 @@ def get_my_team_status(
     student: Student = Depends(get_current_student),
     db: Session = Depends(get_db),
 ):
-    team = get_student_team(db, student.id)
+    team = get_student_team(db, student.id, student.registration_number)
     if team is None:
         return StudentMyTeamStatusResponse(registered=False, is_leader=False, team=None)
     serialized = serialize_team(team)
@@ -91,3 +98,24 @@ def get_my_team_status(
         is_leader=is_leader,
         team=serialized,
     )
+
+
+@router.get(
+    "/my-team/status",
+    response_model=StudentMyTeamStatusResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_my_team_approval_status(
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return get_my_team_status(student=student, db=db)

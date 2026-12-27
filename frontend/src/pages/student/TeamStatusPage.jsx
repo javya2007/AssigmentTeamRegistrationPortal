@@ -74,7 +74,7 @@ export default function TeamStatusPage() {
         </AlertBanner>
       ) : (
         <AlertBanner type="info" title="Team Registration Locked">
-          You are already registered in a team.
+          Your registration is already completed. You are a member of Team {team.team_number}. You cannot register another team.
         </AlertBanner>
       )}
       <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
@@ -108,6 +108,59 @@ export default function TeamStatusPage() {
         </div>
 
         <div className="p-4 sm:p-8 space-y-6">
+          {/* Team Approval Status Banner */}
+          {(() => {
+            const approval = (team.approval_status || 'PENDING').toUpperCase()
+            const tone =
+              approval === 'APPROVED'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : approval === 'REJECTED'
+                ? 'border-red-200 bg-red-50 text-red-900'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
+            const label =
+              approval === 'APPROVED'
+                ? 'Approved by Faculty'
+                : approval === 'REJECTED'
+                ? 'Rejected by Faculty'
+                : 'Pending Faculty Approval'
+            return (
+              <div className={`rounded-2xl border p-4 ${tone}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider opacity-80">
+                      Faculty Approval Status
+                    </p>
+                    <p className="text-base font-extrabold">{label}</p>
+                  </div>
+                  <div className="text-left sm:text-right text-xs">
+                    {team.allocated_faculty_name ? (
+                      <p>
+                        Assigned Faculty: <strong>{team.allocated_faculty_name}</strong>
+                      </p>
+                    ) : (
+                      <p className="opacity-80">No faculty guide assigned yet</p>
+                    )}
+                    {approval === 'APPROVED' && team.approved_at && (
+                      <p className="opacity-80">
+                        Approved on {new Date(team.approved_at).toLocaleString()}
+                      </p>
+                    )}
+                    {approval === 'REJECTED' && team.rejected_at && (
+                      <p className="opacity-80">
+                        Rejected on {new Date(team.rejected_at).toLocaleString()}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {approval === 'REJECTED' && team.rejection_reason && (
+                  <p className="mt-2 rounded-xl bg-white/70 px-3 py-2 text-xs font-semibold text-red-900">
+                    Rejection Reason: {team.rejection_reason}
+                  </p>
+                )}
+              </div>
+            )
+          })()}
+
           {/* Mobile Member Cards (< 768px) */}
           <div className="md:hidden space-y-3">
             {team.members.map((m) => (

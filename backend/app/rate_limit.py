@@ -165,7 +165,7 @@ def _consume_bucket(
                     type(exc).__name__,
                 )
 
-    use_pg = mode == "postgres" or (mode == "auto" and settings.WEB_CONCURRENCY > 1)
+    use_pg = mode == "postgres"
     if use_pg:
         try:
             return _consume_postgres(bucket_key, max_requests, window_seconds)

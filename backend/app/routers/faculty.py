@@ -14,13 +14,16 @@ from app.rate_limit import rate_limit
 from app.schemas import (
     AllocationHistoryItem,
     FacultyAccountCreateRequest,
+    FacultyAccountEmailUpdateRequest,
     FacultyAccountItem,
+    FacultyAccountPasswordUpdateRequest,
     FacultyAccountProvisionAllResponse,
     FacultyAccountResetResponse,
     FacultyCreateRequest,
     FacultyDashboardOverview,
     FacultyDetailResponse,
     FacultyImportResponse,
+    FacultySlotsImportResponse,
     FacultySummaryItem,
     FacultyTeamAssignRequest,
     FacultyTeamCountsUpdateRequest,
@@ -29,6 +32,7 @@ from app.schemas import (
 )
 from app.services.email_service import dispatch_faculty_allocation_emails_background
 from app.services.faculty_import_service import import_faculty_from_excel
+from app.services.faculty_slots_import_service import import_faculty_slots_excel
 from app.services.server_management_service import ensure_faculty_selection_available
 from app.services.faculty_report_service import (
     FACULTY_REPORT_DEFINITIONS,
@@ -54,6 +58,7 @@ from app.services.faculty_service import (
     toggle_faculty_account_active,
     unallocate_team_from_faculty,
     update_faculty,
+    update_faculty_account_email,
     update_faculty_team_counts,
 )
 
@@ -154,8 +159,32 @@ async def admin_import_faculty_excel(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
-    cache_delete("admin:stats:v1", "faculty:dashboard:v1")
+    cache_delete("admin:stats:v2", "faculty:dashboard:v1")
     return res
+
+
+@router.post(
+    "/import-slots-excel",
+    response_model=FacultySlotsImportResponse,
+    dependencies=[Depends(rate_limit("admin_faculty_write", 10, 60, key_by="user_or_ip"))],
+)
+async def admin_import_faculty_slots_excel(
+    file: UploadFile = File(...),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please upload a valid .xlsx Excel workbook.",
+        )
+    content = await file.read()
+    try:
+        return import_faculty_slots_excel(db, content, admin=admin)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
 
 
 @router.get(
@@ -385,6 +414,36 @@ def admin_provision_all_faculty_accounts(
     db: Session = Depends(get_db),
 ):
     return provision_all_faculty_accounts(db, admin)
+
+
+@router.put(
+    "/accounts/{account_id}/email",
+    response_model=FacultyAccountItem,
+    dependencies=[Depends(rate_limit("admin_faculty_write", 30, 60, key_by="user_or_ip"))],
+)
+def admin_update_faculty_account_email(
+    account_id: int,
+    payload: FacultyAccountEmailUpdateRequest,
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return update_faculty_account_email(db, account_id, payload, admin)
+
+
+@router.put(
+    "/accounts/{account_id}/password",
+    response_model=FacultyAccountResetResponse,
+    dependencies=[Depends(rate_limit("admin_faculty_write", 30, 60, key_by="user_or_ip"))],
+)
+def admin_update_faculty_account_password(
+    account_id: int,
+    payload: FacultyAccountPasswordUpdateRequest | None = None,
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return reset_faculty_account_password(
+        db, account_id, admin, new_password=(payload.new_password if payload else None)
+    )
 
 
 @router.post(

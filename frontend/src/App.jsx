@@ -83,6 +83,8 @@ export default function App() {
             >
               <Route path="/faculty" element={<Navigate to="/faculty/dashboard" replace />} />
               <Route path="/faculty/dashboard" element={<FacultyDashboardPage />} />
+              <Route path="/faculty/assigned-teams" element={<FacultyDashboardPage />} />
+              <Route path="/faculty/profile" element={<FacultyDashboardPage />} />
             </Route>
 
             {/* Authenticated Student Routes (Left Vertical Sidebar Layout) */}

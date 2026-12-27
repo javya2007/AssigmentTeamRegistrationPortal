@@ -28,7 +28,9 @@ from app.models import (
 from app.schemas import (
     AllocationHistoryItem,
     FacultyAccountCreateRequest,
+    FacultyAccountEmailUpdateRequest,
     FacultyAccountItem,
+    FacultyAccountPasswordUpdateRequest,
     FacultyAccountProvisionAllResponse,
     FacultyAccountResetResponse,
     FacultyAllocatedTeamItem,
@@ -46,6 +48,7 @@ from app.schemas import (
     FacultyUpdateRequest,
     StudentFacultyGuideSelectResponse,
     StudentFacultyGuideStatusResponse,
+    TeamApprovalDecisionResponse,
     TeamEvaluationItem,
     TeamEvaluationUpdateRequest,
     TeamMemberResponse,
@@ -87,6 +90,45 @@ def _compute_faculty_counts_map(
     }
 
 
+def _resolve_academic_year_label(student: Student | None, team: Team | None = None) -> str:
+    if student is not None:
+        if (student.year or "").strip() == "II Year" or (student.semester or "").strip() == "II-II":
+            return "II Year"
+        if (student.year or "").strip() == "III Year" or (student.semester or "").strip() == "III-II":
+            return "III Year"
+    if team is not None and team.leader is not None:
+        ldr = team.leader
+        if (ldr.year or "").strip() == "II Year" or (ldr.semester or "").strip() == "II-II":
+            return "II Year"
+    return "III Year"
+
+
+def _compute_faculty_year_student_counts(
+    db: Session, academic_year: str
+) -> dict[int, int]:
+    """Sum Team.team_size per faculty_id strictly for the given academic_year ('II Year' or 'III Year')."""
+    if academic_year == "II Year":
+        year_filter = (Student.year == "II Year") | (Student.semester == "II-II")
+    else:
+        year_filter = (
+            (Student.year == "III Year")
+            | (Student.semester == "III-II")
+            | ((Student.year.is_(None)) & (Student.semester.is_(None)))
+        )
+
+    rows = db.execute(
+        select(
+            FacultyTeamAllocation.faculty_id,
+            func.coalesce(func.sum(Team.team_size), 0),
+        )
+        .join(Team, Team.id == FacultyTeamAllocation.team_id)
+        .join(Student, Student.id == Team.leader_student_id)
+        .where(year_filter)
+        .group_by(FacultyTeamAllocation.faculty_id)
+    ).all()
+    return {int(fid): int(total or 0) for fid, total in rows}
+
+
 def _serialize_faculty_summary(
     fac: Faculty, counts: tuple[int, int, int] = (0, 0, 0)
 ) -> FacultySummaryItem:
@@ -122,6 +164,10 @@ def _serialize_faculty_summary(
         max_teams=max_teams,
         allocated_teams=allocated_teams,
         remaining_slots=remaining_slots,
+        ii_year_capacity=fac.ii_year_capacity,
+        iii_year_capacity=fac.iii_year_capacity,
+        is_eligible_for_selection=bool(getattr(fac, "is_eligible_for_selection", True)),
+        assisting_faculty_note=getattr(fac, "assisting_faculty_note", None),
         subjects=[
             FacultySubjectItem(
                 id=s.id,
@@ -245,6 +291,10 @@ def get_faculty_details(
                 leader_name=leader.student_name,
                 leader_registration_number=leader.registration_number,
                 is_locked=team.is_locked,
+                approval_status=getattr(team, "approval_status", "PENDING") or "PENDING",
+                approved_at=getattr(team, "approved_at", None),
+                rejected_at=getattr(team, "rejected_at", None),
+                rejection_reason=getattr(team, "rejection_reason", None),
                 allocated_by=alloc.allocated_by,
                 allocated_at=alloc.allocated_at,
                 submitted_at=team.submitted_at,
@@ -1125,14 +1175,15 @@ def _build_selection_info(team: Team, alloc: FacultyTeamAllocation, fac: Faculty
 def get_student_faculty_guide_status(
     db: Session, student: Student
 ) -> StudentFacultyGuideStatusResponse:
-    """Return Faculty Guide Selection status, locked selection (if any), and eligible faculty options."""
-    team = get_student_team(db, student.id)
+    """Return Faculty Guide Selection status, locked selection (if any), and year-eligible faculty options."""
+    team = get_student_team(db, student.id, student.registration_number)
     if team is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No registered team found for your account. Please complete team registration first.",
         )
 
+    academic_year = _resolve_academic_year_label(student, team)
     team_resp = serialize_team(team)
     existing_alloc = (
         db.query(FacultyTeamAllocation)
@@ -1148,6 +1199,7 @@ def get_student_faculty_guide_status(
         return StudentFacultyGuideStatusResponse(
             server_available=server_available,
             already_selected=True,
+            academic_year=academic_year,
             message="Faculty Guide Successfully Selected!",
             team=team_resp,
             selection=_build_selection_info(team, existing_alloc, existing_alloc.faculty),
@@ -1158,6 +1210,7 @@ def get_student_faculty_guide_status(
         return StudentFacultyGuideStatusResponse(
             server_available=False,
             already_selected=False,
+            academic_year=academic_year,
             message=(
                 "Faculty guide selection has not been started by the college administration. "
                 "Please wait. Once the Faculty Selection Server is activated, the administration will notify you."
@@ -1167,26 +1220,16 @@ def get_student_faculty_guide_status(
             faculties=[],
         )
 
-    active_faculties = cache_get_or_set_json(
-        "faculty:guide_roster:v1",
-        30,
-        lambda: [
-            {
-                "id": f.id,
-                "faculty_code": f.faculty_code,
-                "original_serial_number": f.original_serial_number,
-                "name": f.name,
-                "department": f.department,
-                "designation": f.designation,
-                "max_teams": int(f.max_teams if f.max_teams is not None else 4),
-            }
-            for f in db.query(Faculty)
-            .filter(Faculty.status == "Active", Faculty.max_teams > 0)
-            .order_by(Faculty.original_serial_number.asc(), Faculty.id.asc())
-            .all()
-        ],
-        validator=lambda rows: isinstance(rows, list),
+    active_faculties = (
+        db.query(Faculty)
+        .filter(
+            Faculty.status == "Active",
+            Faculty.is_eligible_for_selection.is_(True),
+        )
+        .order_by(Faculty.original_serial_number.asc(), Faculty.id.asc())
+        .all()
     )
+    year_assigned_map = _compute_faculty_year_student_counts(db, academic_year)
     alloc_counts_rows = (
         db.query(FacultyTeamAllocation.faculty_id, func.count(FacultyTeamAllocation.id))
         .group_by(FacultyTeamAllocation.faculty_id)
@@ -1196,27 +1239,39 @@ def get_student_faculty_guide_status(
 
     options: list[FacultyGuideOptionItem] = []
     for fac in active_faculties:
-        allocated = alloc_map.get(fac["id"], 0)
-        max_t = int(fac["max_teams"])
-        remaining = max(0, max_t - allocated)
+        cap = fac.ii_year_capacity if academic_year == "II Year" else fac.iii_year_capacity
+        if cap is None or cap <= 0:
+            continue
+        assigned_students = year_assigned_map.get(fac.id, 0)
+        remaining = max(0, int(cap) - assigned_students)
+        allocated_teams = alloc_map.get(fac.id, 0)
+        max_t = int(fac.max_teams if fac.max_teams is not None else 4)
+        can_accommodate = (
+            team.team_size in (2, 3, 4) and remaining >= team.team_size
+        )
         options.append(
             FacultyGuideOptionItem(
-                id=fac["id"],
-                faculty_code=fac["faculty_code"],
-                original_serial_number=fac["original_serial_number"],
-                name=fac["name"],
-                department=fac["department"],
-                designation=fac["designation"],
+                id=fac.id,
+                faculty_code=fac.faculty_code,
+                original_serial_number=fac.original_serial_number,
+                name=fac.name,
+                department=fac.department,
+                designation=fac.designation,
+                academic_year=academic_year,
+                total_capacity=int(cap),
+                assigned_students=assigned_students,
                 max_teams=max_t,
-                allocated_teams=allocated,
+                allocated_teams=allocated_teams,
                 remaining_slots=remaining,
-                is_full=(allocated >= max_t),
+                can_accommodate=can_accommodate,
+                is_full=(remaining < 2),
             )
         )
 
     return StudentFacultyGuideStatusResponse(
         server_available=True,
         already_selected=False,
+        academic_year=academic_year,
         message=None,
         team=team_resp,
         selection=None,
@@ -1227,15 +1282,23 @@ def get_student_faculty_guide_status(
 def select_student_faculty_guide(
     db: Session, student: Student, faculty_id: int
 ) -> StudentFacultyGuideSelectResponse:
-    """Transactionally lock Team & Faculty rows, validate capacity & server status, and record selection."""
+    """Transactionally lock Team & Faculty rows, validate year-wise student capacity, and record selection."""
     ensure_faculty_selection_available(db)
 
-    team = get_student_team(db, student.id)
+    team = get_student_team(db, student.id, student.registration_number)
     if team is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No registered team found for your account. Please complete team registration first.",
         )
+
+    if team.team_size not in (2, 3, 4):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Team size must be 2, 3, or 4 members.",
+        )
+
+    academic_year = _resolve_academic_year_label(student, team)
 
     # Lock Team and Faculty rows to prevent duplicate submissions or concurrent over-allocation
     locked_team = (
@@ -1269,25 +1332,32 @@ def select_student_faculty_guide(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Selected faculty member was not found.",
         )
-    if fac.status != "Active":
+    if fac.status != "Active" or not fac.is_eligible_for_selection:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Selected faculty member is currently inactive and unavailable for selection.",
+            detail="Selected faculty member is not eligible for student selection.",
         )
 
-    max_t = int(fac.max_teams if fac.max_teams is not None else 4)
-    current_allocated = (
-        db.query(func.count(FacultyTeamAllocation.id))
-        .filter(FacultyTeamAllocation.faculty_id == fac.id)
-        .scalar()
-        or 0
-    )
-    if int(current_allocated) >= max_t:
+    year_cap = fac.ii_year_capacity if academic_year == "II Year" else fac.iii_year_capacity
+    if year_cap is None or year_cap <= 0:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Allocation Full: This faculty member has reached maximum team capacity. Please select another faculty guide.",
+            detail=f"Selected faculty member has no {academic_year} student slots available.",
+        )
+
+    year_counts = _compute_faculty_year_student_counts(db, academic_year)
+    current_assigned_students = year_counts.get(fac.id, 0)
+    remaining = int(year_cap) - current_assigned_students
+    if current_assigned_students + locked_team.team_size > int(year_cap):
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Insufficient remaining {academic_year} capacity for {fac.name}: "
+                f"{max(0, remaining)} student slot(s) left, but your team has {locked_team.team_size} members."
+            ),
         )
 
     alloc = FacultyTeamAllocation(
@@ -1295,6 +1365,7 @@ def select_student_faculty_guide(
         team_id=locked_team.id,
         allocated_by=f"student:{student.registration_number}",
     )
+    locked_team.approval_status = "PENDING"
     db.add(alloc)
     db.add(
         AllocationHistory(
@@ -1361,6 +1432,7 @@ def serialize_faculty_account(account: FacultyAccount) -> FacultyAccountItem:
         faculty_id=account.faculty_id,
         faculty_code=account.faculty.faculty_code if account.faculty else None,
         faculty_name=account.faculty_name,
+        designation=account.faculty.designation if account.faculty else None,
         username=account.username,
         role=account.role,
         is_active=account.is_active,
@@ -1408,8 +1480,43 @@ def create_faculty_account(
         resolved_name = linked_faculty.name
     else:
         resolved_name = (payload.faculty_name or "").strip()
+        matched_faculty = (
+            db.query(Faculty)
+            .filter(func.lower(Faculty.name) == resolved_name.lower())
+            .first()
+        )
+        if matched_faculty is not None:
+            existing_for_faculty = (
+                db.query(FacultyAccount)
+                .filter(FacultyAccount.faculty_id == matched_faculty.id)
+                .first()
+            )
+            if existing_for_faculty is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Login account already exists for {matched_faculty.name} ({existing_for_faculty.username}).",
+                )
+            linked_faculty = matched_faculty
+            resolved_name = matched_faculty.name
 
-    username = generate_unique_faculty_username(db, resolved_name)
+    if payload.email:
+        username = payload.email.strip().lower()
+        dup = (
+            db.query(FacultyAccount)
+            .filter(func.lower(FacultyAccount.username) == username)
+            .first()
+        )
+        if dup is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Email '{username}' is already registered to another faculty account.",
+            )
+    else:
+        username = generate_unique_faculty_username(db, resolved_name)
+
+    if linked_faculty is not None and payload.designation and not linked_faculty.designation:
+        linked_faculty.designation = payload.designation
+
     initial_pw = payload.initial_password or get_settings().DEFAULT_FACULTY_INITIAL_PASSWORD
     account = FacultyAccount(
         faculty_id=linked_faculty.id if linked_faculty else None,
@@ -1502,6 +1609,7 @@ def reset_faculty_account_password(
     db: Session,
     account_id: int,
     admin: Admin,
+    new_password: str | None = None,
 ) -> FacultyAccountResetResponse:
     account = (
         db.query(FacultyAccount)
@@ -1515,8 +1623,9 @@ def reset_faculty_account_password(
             detail="Faculty login account not found.",
         )
 
-    account.password_hash = hash_secret(INITIAL_FACULTY_PASSWORD)
-    account.must_change_password = True
+    target_password = (new_password or "").strip() or INITIAL_FACULTY_PASSWORD
+    account.password_hash = hash_secret(target_password)
+    account.must_change_password = new_password is None
     db.add(
         FacultyAuditLog(
             admin_id=admin.id,
@@ -1530,9 +1639,73 @@ def reset_faculty_account_password(
     db.refresh(account)
     return FacultyAccountResetResponse(
         ok=True,
-        message=f"Password reset for {account.username}. Faculty must change password on next login.",
+        message=f"Password updated for {account.username}.",
         account=serialize_faculty_account(account),
     )
+
+
+def update_faculty_account_email(
+    db: Session,
+    account_id: int,
+    payload: FacultyAccountEmailUpdateRequest,
+    admin: Admin,
+) -> FacultyAccountItem:
+    account = (
+        db.query(FacultyAccount)
+        .options(joinedload(FacultyAccount.faculty))
+        .filter(FacultyAccount.id == account_id)
+        .first()
+    )
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Faculty login account not found.",
+        )
+
+    new_email = payload.email.strip().lower()
+    dup = (
+        db.query(FacultyAccount)
+        .filter(
+            func.lower(FacultyAccount.username) == new_email,
+            FacultyAccount.id != account.id,
+        )
+        .first()
+    )
+    if dup is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Email '{new_email}' is already used by another faculty account.",
+        )
+
+    old_email = account.username
+    account.username = new_email
+    if account.faculty is not None:
+        fac_email_conflict = (
+            db.query(Faculty)
+            .filter(
+                func.lower(Faculty.email) == new_email,
+                Faculty.id != account.faculty.id,
+            )
+            .first()
+        )
+        if fac_email_conflict is None and (
+            not account.faculty.email
+            or account.faculty.email.strip().lower() == old_email.strip().lower()
+        ):
+            account.faculty.email = new_email
+
+    db.add(
+        FacultyAuditLog(
+            admin_id=admin.id,
+            admin_username=admin.username,
+            faculty_id=account.faculty_id,
+            action="UPDATE",
+            details=f"Updated faculty email from {old_email} to {new_email}.",
+        )
+    )
+    db.commit()
+    db.refresh(account)
+    return serialize_faculty_account(account)
 
 
 def toggle_faculty_account_active(
@@ -1698,7 +1871,7 @@ def get_faculty_portal_dashboard(
             evaluations={},
         )
     details = get_faculty_details(db, faculty_account.faculty_id)
-    team_ids = [t.team_id for t in details.allocated_teams]
+    team_ids = [t.team_id for t in details.assigned_teams]
     evaluations: dict[int, TeamEvaluationItem] = {}
     if team_ids:
         ev_rows = (
@@ -1711,6 +1884,131 @@ def get_faculty_portal_dashboard(
         account=account_item,
         faculty_selection_status=availability.faculty_selection_status,
         faculty_profile=details,
-        allocated_teams=details.allocated_teams,
+        allocated_teams=details.assigned_teams,
         evaluations=evaluations,
+    )
+
+
+def get_faculty_assigned_team_detail(
+    db: Session,
+    faculty_account: FacultyAccount,
+    team_id: int,
+) -> FacultyAllocatedTeamItem:
+    team = db.query(Team).filter(Team.id == team_id).first()
+    if team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Team not found.",
+        )
+    if faculty_account.faculty_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your faculty account is not linked to a faculty supervisor record.",
+        )
+    dash = get_faculty_portal_dashboard(db, faculty_account)
+    for item in dash.allocated_teams:
+        if item.team_id == team_id:
+            return item
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="You do not have permission to access another faculty member's team.",
+    )
+
+
+def decide_faculty_team_approval(
+    db: Session,
+    faculty_account: FacultyAccount,
+    team_id: int,
+    *,
+    approve: bool,
+    rejection_reason: str | None = None,
+) -> TeamApprovalDecisionResponse:
+    if faculty_account.faculty_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your faculty account is not linked to a faculty supervisor record.",
+        )
+
+    if not approve:
+        cleaned_reason = " ".join((rejection_reason or "").strip().split())
+        if len(cleaned_reason) < 3:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Rejection reason is required (minimum 3 characters).",
+            )
+    else:
+        cleaned_reason = None
+
+    locked_team = (
+        db.execute(select(Team).where(Team.id == team_id).with_for_update())
+        .scalars()
+        .first()
+    )
+    if locked_team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Team not found.",
+        )
+
+    alloc = (
+        db.query(FacultyTeamAllocation)
+        .filter(FacultyTeamAllocation.team_id == locked_team.id)
+        .first()
+    )
+    if alloc is None or alloc.faculty_id != faculty_account.faculty_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only approve or reject teams assigned to you.",
+        )
+
+    current_status = getattr(locked_team, "approval_status", "PENDING") or "PENDING"
+    if current_status != "PENDING":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Team {locked_team.team_number} has already been {current_status.lower()}.",
+        )
+
+    now = datetime.now(timezone.utc)
+    if approve:
+        locked_team.approval_status = "APPROVED"
+        locked_team.approved_by = faculty_account.faculty_id
+        locked_team.approved_at = now
+        locked_team.rejected_by = None
+        locked_team.rejected_at = None
+        locked_team.rejection_reason = None
+        msg = f"Team {locked_team.team_number} has been approved."
+    else:
+        locked_team.approval_status = "REJECTED"
+        locked_team.rejected_by = faculty_account.faculty_id
+        locked_team.rejected_at = now
+        locked_team.rejection_reason = cleaned_reason
+        locked_team.approved_by = None
+        locked_team.approved_at = None
+        msg = f"Team {locked_team.team_number} has been rejected."
+
+    db.commit()
+    db.refresh(locked_team)
+    _invalidate_faculty_caches()
+
+    try:
+        from app.services.email_service import dispatch_team_approval_emails_background
+
+        dispatch_team_approval_emails_background(
+            locked_team.id,
+            faculty_account.faculty_name,
+            locked_team.approval_status,
+            locked_team.rejection_reason,
+        )
+    except Exception:
+        pass
+
+    return TeamApprovalDecisionResponse(
+        ok=True,
+        message=msg,
+        team_id=locked_team.id,
+        team_number=locked_team.team_number,
+        approval_status=locked_team.approval_status,
+        approved_at=locked_team.approved_at,
+        rejected_at=locked_team.rejected_at,
+        rejection_reason=locked_team.rejection_reason,
     )

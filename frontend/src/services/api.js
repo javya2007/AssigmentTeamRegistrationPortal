@@ -605,6 +605,15 @@ export const api = {
       timeoutMs: 120000,
     })
   },
+  importFacultySlotsExcel: (file) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request('/api/admin/faculty/import-slots-excel', {
+      method: 'POST',
+      body: formData,
+      timeoutMs: 120000,
+    })
+  },
   getTeamAllocations: ({
     allocation_status = '',
     faculty_id = '',
@@ -713,6 +722,29 @@ export const api = {
     }),
   getFacultyPortalMe: () => request('/api/faculty/me'),
   getFacultyPortalDashboard: () => request('/api/faculty/dashboard'),
+  getFacultyMyTeams: () => request('/api/faculty/my-teams'),
+  approveFacultyTeam: (teamId) =>
+    request(`/api/faculty/my-teams/${teamId}/approve`, {
+      method: 'POST',
+    }),
+  rejectFacultyTeam: (teamId, rejection_reason) =>
+    request(`/api/faculty/my-teams/${teamId}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ rejection_reason }),
+    }),
+  getAdminTeamApprovals: ({
+    faculty_id = '',
+    academic_year = '',
+    approval_status = '',
+    team_number = '',
+  } = {}) => {
+    const params = new URLSearchParams()
+    if (faculty_id) params.set('faculty_id', String(faculty_id))
+    if (academic_year) params.set('academic_year', academic_year)
+    if (approval_status) params.set('approval_status', approval_status)
+    if (team_number) params.set('team_number', team_number)
+    return request(`/api/admin/team-approvals?${params.toString()}`)
+  },
   updateFacultyTeamEvaluation: (teamId, payload) =>
     request(`/api/faculty/teams/${teamId}/evaluation`, {
       method: 'PUT',
@@ -732,6 +764,17 @@ export const api = {
     request(`/api/admin/faculty/accounts/${accountId}/reset-password`, {
       method: 'POST',
     }),
+  updateFacultyAccountEmail: (accountId, email) =>
+    request(`/api/admin/faculty/accounts/${accountId}/email`, {
+      method: 'PUT',
+      body: JSON.stringify({ email }),
+    }),
+  updateFacultyAccountPassword: (accountId, newPassword = null) =>
+    request(`/api/admin/faculty/accounts/${accountId}/password`, {
+      method: 'PUT',
+      body: JSON.stringify(newPassword ? { new_password: newPassword } : {}),
+    }),
+  getFacultyProfile: () => request('/api/faculty/profile'),
   toggleFacultyAccountStatus: (accountId, isActive) =>
     request(
       `/api/admin/faculty/accounts/${accountId}/status?is_active=${isActive ? 'true' : 'false'}`,

@@ -15,8 +15,10 @@ from app.rate_limit import rate_limit
 from app.schemas import (
     AdminDashboardStats,
     AdminEmailOverviewResponse,
+    AdminFacultyApprovalSummary,
     AdminStudentCreateRequest,
     AdminStudentListItem,
+    AdminTeamApprovalsResponse,
     BatchStudentImportResponse,
     BulkEmailRetryResponse,
     ClearAllTeamsResponse,
@@ -559,6 +561,95 @@ def get_import_history(
         )
         for l in logs
     ]
+
+
+@router.get(
+    "/team-approvals",
+    response_model=AdminTeamApprovalsResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_admin_team_approvals(
+    faculty_id: int | None = Query(default=None),
+    academic_year: str | None = Query(default=None),
+    approval_status: str | None = Query(default=None),
+    team_number: str | None = Query(default=None),
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    query = (
+        db.query(Team)
+        .options(
+            joinedload(Team.members).joinedload(TeamMember.student),
+            joinedload(Team.terms_acceptance),
+            joinedload(Team.email_logs),
+            joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
+            joinedload(Team.leader),
+        )
+        .order_by(Team.team_number.asc())
+    )
+    all_teams = query.all()
+
+    filtered: list[Team] = []
+    fac_counts: dict[int, dict] = {}
+    for t in all_teams:
+        alloc = t.faculty_allocation
+        fac = alloc.faculty if alloc else None
+        st = getattr(t, "approval_status", "PENDING") or "PENDING"
+
+        if fac is not None:
+            entry = fac_counts.setdefault(
+                fac.id,
+                {
+                    "faculty_id": fac.id,
+                    "faculty_name": fac.name,
+                    "faculty_code": fac.faculty_code,
+                    "pending_count": 0,
+                    "approved_count": 0,
+                    "rejected_count": 0,
+                    "total_assigned": 0,
+                },
+            )
+            entry["total_assigned"] += 1
+            if st == "APPROVED":
+                entry["approved_count"] += 1
+            elif st == "REJECTED":
+                entry["rejected_count"] += 1
+            else:
+                entry["pending_count"] += 1
+
+        if faculty_id is not None and (fac is None or fac.id != faculty_id):
+            continue
+        if approval_status and approval_status.strip().upper() in ("PENDING", "APPROVED", "REJECTED"):
+            if st != approval_status.strip().upper():
+                continue
+        if team_number and team_number.strip():
+            if team_number.strip().upper() not in (t.team_number or "").upper():
+                continue
+        if academic_year and academic_year.strip():
+            ldr = t.leader
+            t_year = "II Year" if ldr and ((ldr.year or "") == "II Year" or (ldr.semester or "") == "II-II") else "III Year"
+            if t_year != academic_year.strip():
+                continue
+        filtered.append(t)
+
+    serialized = [serialize_team(t) for t in filtered]
+    return AdminTeamApprovalsResponse(
+        total_teams=len(serialized),
+        pending_count=sum(1 for t in serialized if t.approval_status == "PENDING"),
+        approved_count=sum(1 for t in serialized if t.approval_status == "APPROVED"),
+        rejected_count=sum(1 for t in serialized if t.approval_status == "REJECTED"),
+        faculty_summary=[AdminFacultyApprovalSummary(**v) for v in fac_counts.values()],
+        teams=serialized,
+    )
 
 
 @router.get(

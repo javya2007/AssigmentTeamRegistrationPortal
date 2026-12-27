@@ -64,7 +64,10 @@ def student_login(
     ensure_student_portal_available(db)
     student = (
         db.query(Student)
-        .filter(Student.registration_number == payload.registration_number)
+        .filter(
+            func.upper(func.trim(Student.registration_number))
+            == payload.registration_number
+        )
         .first()
     )
     if student is None:
@@ -90,7 +93,13 @@ def student_login(
 
     has_team = (
         db.query(TeamMember.id)
-        .filter(TeamMember.student_id == student.id)
+        .filter(
+            (TeamMember.student_id == student.id)
+            | (
+                func.upper(func.trim(TeamMember.registration_number))
+                == student.registration_number
+            )
+        )
         .first()
         is not None
     )
@@ -307,7 +316,13 @@ def get_me(
             )
         has_team = (
             db.query(TeamMember.id)
-            .filter(TeamMember.student_id == student.id)
+            .filter(
+                (TeamMember.student_id == student.id)
+                | (
+                    func.upper(func.trim(TeamMember.registration_number))
+                    == student.registration_number
+                )
+            )
             .first()
             is not None
         )
