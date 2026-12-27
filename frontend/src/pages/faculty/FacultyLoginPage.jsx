@@ -17,7 +17,7 @@ export default function FacultyLoginPage() {
 
   useEffect(() => {
     if (user?.role === 'faculty') {
-      navigate('/faculty/dashboard', { replace: true })
+      navigate('/faculty/assigned-teams', { replace: true })
     } else if (user?.role === 'admin') {
       navigate('/admin/dashboard', { replace: true })
     } else if (user?.role === 'student') {
@@ -42,7 +42,7 @@ export default function FacultyLoginPage() {
     setSubmitting(true)
     try {
       await loginFaculty(cleanedUsername, password)
-      navigate('/faculty/dashboard', { replace: true })
+      navigate('/faculty/assigned-teams', { replace: true })
     } catch (err) {
       setError(err.message || 'Invalid faculty credentials.')
     } finally {

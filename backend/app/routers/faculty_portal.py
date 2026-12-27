@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -15,20 +15,42 @@ from app.schemas import (
     FacultyAccountItem,
     FacultyAllocatedTeamItem,
     FacultyChangePasswordRequest,
+    FacultyClearAssignedTeamsRequest,
+    FacultyClearAssignedTeamsResponse,
     FacultyLoginRequest,
     FacultyPortalDashboardResponse,
+    FacultyVisitItem,
+    FacultyVisitsResponse,
+    FacultyWeeklyActivitiesResponse,
+    ProjectTitleRejectRequest,
+    ProjectTitleSummary,
     TeamApprovalDecisionResponse,
     TeamEvaluationItem,
     TeamEvaluationUpdateRequest,
     TeamRejectRequest,
+    WeeklyActivityCreateRequest,
+    WeeklyActivityItem,
+    WeeklyActivityUpdateRequest,
 )
 from app.services.faculty_service import (
+    clear_faculty_assigned_teams,
     decide_faculty_team_approval,
     get_faculty_assigned_team_detail,
     get_faculty_portal_dashboard,
     serialize_faculty_account,
     upsert_faculty_team_evaluation,
 )
+from app.services.project_title_service import review_faculty_project_title
+from app.services.weekly_activity_service import (
+    create_faculty_weekly_activity,
+    list_faculty_weekly_activities,
+    update_faculty_weekly_activity,
+)
+from app.services.faculty_visit_service import (
+    get_faculty_visits_summary,
+    upload_faculty_visit_photo,
+)
+from app.models import FacultyVisit
 
 settings = get_settings()
 router = APIRouter(prefix="/api/faculty", tags=["Faculty Portal"])
@@ -156,6 +178,7 @@ def get_faculty_dashboard(
 )
 def get_faculty_my_teams(
     approval_status: str | None = Query(default=None),
+    academic_year: str | None = Query(default=None),
     faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
     db: Session = Depends(get_db),
 ):
@@ -163,6 +186,13 @@ def get_faculty_my_teams(
     if approval_status and approval_status.strip().upper() in ("PENDING", "APPROVED", "REJECTED"):
         target = approval_status.strip().upper()
         teams = [t for t in teams if (t.approval_status or "PENDING") == target]
+    if academic_year and academic_year.strip() and academic_year.strip().lower() != "all years":
+        target_year = academic_year.strip().lower()
+        teams = [
+            t
+            for t in teams
+            if (t.academic_year or "Unclassified").strip().lower() == target_year
+        ]
     return teams
 
 
@@ -208,6 +238,237 @@ def approve_faculty_team(
     db: Session = Depends(get_db),
 ):
     return decide_faculty_team_approval(db, faculty_account, team_id, approve=True)
+
+
+@router.post(
+    "/my-teams/{team_id}/title/approve",
+    response_model=ProjectTitleSummary,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_approval_write",
+                30,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def approve_faculty_team_title(
+    team_id: int,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return review_faculty_project_title(
+        db, faculty_account, team_id, approve=True
+    )
+
+
+@router.post(
+    "/my-teams/{team_id}/title/reject",
+    response_model=ProjectTitleSummary,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_approval_write",
+                30,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def reject_faculty_team_title(
+    team_id: int,
+    payload: ProjectTitleRejectRequest,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return review_faculty_project_title(
+        db, faculty_account, team_id, approve=False, reject_payload=payload
+    )
+
+
+@router.post(
+    "/my-teams/clear-all",
+    response_model=FacultyClearAssignedTeamsResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_approval_write",
+                10,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def clear_all_my_faculty_teams(
+    payload: FacultyClearAssignedTeamsRequest,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return clear_faculty_assigned_teams(db, faculty_account, payload)
+
+
+@router.get(
+    "/weekly-activities",
+    response_model=FacultyWeeklyActivitiesResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_faculty_weekly_activities(
+    academic_year: str | None = Query(default=None),
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return list_faculty_weekly_activities(db, faculty_account, academic_year=academic_year)
+
+
+@router.post(
+    "/weekly-activities",
+    response_model=WeeklyActivityItem,
+    status_code=201,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_approval_write",
+                60,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def create_weekly_activity(
+    payload: WeeklyActivityCreateRequest,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return create_faculty_weekly_activity(db, faculty_account, payload)
+
+
+@router.put(
+    "/weekly-activities/{activity_id}",
+    response_model=WeeklyActivityItem,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_approval_write",
+                60,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def edit_weekly_activity(
+    activity_id: int,
+    payload: WeeklyActivityUpdateRequest,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return update_faculty_weekly_activity(db, faculty_account, activity_id, payload)
+
+
+@router.get(
+    "/visits",
+    response_model=FacultyVisitsResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def list_my_faculty_visits(
+    academic_year: str | None = Query(default=None),
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return get_faculty_visits_summary(db, faculty_account, academic_year=academic_year)
+
+
+@router.post(
+    "/visits",
+    response_model=FacultyVisitItem,
+    status_code=201,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_approval_write",
+                30,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+async def create_faculty_visit(
+    team_id: int = Form(...),
+    photo: UploadFile = File(...),
+    device_latitude: float | None = Form(default=None),
+    device_longitude: float | None = Form(default=None),
+    gps_status: str | None = Form(default=None),
+    remarks: str | None = Form(default=None),
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return await upload_faculty_visit_photo(
+        db,
+        faculty_account,
+        team_id=team_id,
+        photo=photo,
+        device_latitude=device_latitude,
+        device_longitude=device_longitude,
+        gps_status=gps_status,
+        remarks=remarks,
+    )
+
+
+@router.get(
+    "/visits/{visit_id}/photo",
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_faculty_visit_photo(
+    visit_id: int,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    visit = db.query(FacultyVisit).filter(FacultyVisit.id == visit_id).first()
+    if visit is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Visit record not found.")
+    if faculty_account.faculty_id is None or visit.faculty_id != faculty_account.faculty_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view this visit photograph.",
+        )
+    return Response(
+        content=visit.image_data,
+        media_type=visit.content_type,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300"},
+    )
 
 
 @router.post(

@@ -347,6 +347,24 @@ export const api = {
   // Student & Teams
   getStudentProfile: () => request('/api/student/me'),
   getStudentMyTeam: () => request('/api/student/my-team'),
+  updateStudentTeamContact: (payload) =>
+    request('/api/student/my-team/contact', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  submitStudentProjectTitle: (payload) =>
+    request('/api/student/my-team/project-title', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getStudentWeeklyActivities: () => request('/api/student/my-team/weekly-activities'),
+  updateStudentWeeklyProgress: (activityId, payload) =>
+    request(`/api/student/my-team/weekly-activities/${activityId}/progress`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getStudentTeamVisits: () => request('/api/student/my-team/visits'),
+  getStudentVisitPhotoPath: (visitId) => `/api/student/my-team/visits/${visitId}/photo`,
   verifyTeamMember: (registration_number, student_name = null, expected_group = null) =>
     request('/api/teams/verify-member', {
       method: 'POST',
@@ -370,6 +388,7 @@ export const api = {
 
   // Admin
   getAdminStats: () => request('/api/admin/stats'),
+  getAdminMonitoringOverview: () => request('/api/admin/monitoring-overview'),
   getAdminStudents: ({ search = '', section = '', status = '', page = null, page_size = 25 } = {}) => {
     const params = new URLSearchParams()
     if (search) params.set('search', search)
@@ -419,10 +438,11 @@ export const api = {
     ),
   downloadStudentsTemplate: () =>
     downloadFile('/api/admin/students/template', 'students_upload_template.xlsx'),
-  getAdminTeams: ({ team_size = '', section = '', search = '', page = null, page_size = 20 } = {}) => {
+  getAdminTeams: ({ team_size = '', section = '', academic_year = '', search = '', page = null, page_size = 20 } = {}) => {
     const params = new URLSearchParams()
     if (team_size) params.set('team_size', String(team_size))
     if (section) params.set('section', section)
+    if (academic_year) params.set('academic_year', academic_year)
     if (search) params.set('search', search)
     if (page !== null && page !== undefined) {
       params.set('page', String(page))
@@ -722,7 +742,10 @@ export const api = {
     }),
   getFacultyPortalMe: () => request('/api/faculty/me'),
   getFacultyPortalDashboard: () => request('/api/faculty/dashboard'),
-  getFacultyMyTeams: () => request('/api/faculty/my-teams'),
+  getFacultyMyTeams: (academicYear = '') => {
+    const q = academicYear ? `?academic_year=${encodeURIComponent(academicYear)}` : ''
+    return request(`/api/faculty/my-teams${q}`)
+  },
   approveFacultyTeam: (teamId) =>
     request(`/api/faculty/my-teams/${teamId}/approve`, {
       method: 'POST',
@@ -732,6 +755,44 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ rejection_reason }),
     }),
+  approveFacultyTeamTitle: (teamId) =>
+    request(`/api/faculty/my-teams/${teamId}/title/approve`, {
+      method: 'POST',
+    }),
+  rejectFacultyTeamTitle: (teamId, rejection_reason, faculty_suggestions) =>
+    request(`/api/faculty/my-teams/${teamId}/title/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ rejection_reason, faculty_suggestions }),
+    }),
+  clearFacultyAssignedTeams: (confirm_text, reason = null) =>
+    request('/api/faculty/my-teams/clear-all', {
+      method: 'POST',
+      body: JSON.stringify({ confirm_text, reason }),
+    }),
+  getFacultyWeeklyActivities: (academicYear = '') => {
+    const qs = academicYear ? `?academic_year=${encodeURIComponent(academicYear)}` : ''
+    return request(`/api/faculty/weekly-activities${qs}`)
+  },
+  createFacultyWeeklyActivity: (payload) =>
+    request('/api/faculty/weekly-activities', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateFacultyWeeklyActivity: (activityId, payload) =>
+    request(`/api/faculty/weekly-activities/${activityId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getFacultyVisits: (academicYear = '') => {
+    const qs = academicYear ? `?academic_year=${encodeURIComponent(academicYear)}` : ''
+    return request(`/api/faculty/visits${qs}`)
+  },
+  uploadFacultyVisit: (formData) =>
+    request('/api/faculty/visits', {
+      method: 'POST',
+      body: formData,
+    }),
+  getFacultyVisitPhotoPath: (visitId) => `/api/faculty/visits/${visitId}/photo`,
   getAdminTeamApprovals: ({
     faculty_id = '',
     academic_year = '',

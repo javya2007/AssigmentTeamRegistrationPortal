@@ -30,8 +30,12 @@ from app.database import (
     ensure_faculty_auth_schema,
     ensure_faculty_capacity_schema,
     ensure_faculty_evaluation_schema,
+    ensure_faculty_visits_schema,
+    ensure_project_title_schema,
     ensure_student_batch_schema,
     ensure_team_approval_schema,
+    ensure_team_contact_audit_schema,
+    ensure_weekly_activities_schema,
     get_db,
     get_pool_status,
     verify_database_connection,
@@ -87,6 +91,10 @@ async def lifespan(_app: FastAPI):
         ensure_faculty_evaluation_schema(engine)
         ensure_faculty_capacity_schema(engine)
         ensure_team_approval_schema(engine)
+        ensure_team_contact_audit_schema(engine)
+        ensure_project_title_schema(engine)
+        ensure_weekly_activities_schema(engine)
+        ensure_faculty_visits_schema(engine)
         if settings.AUTO_SEED_ON_STARTUP:
             try:
                 with SessionLocal() as db:

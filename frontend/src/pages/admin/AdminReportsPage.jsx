@@ -77,6 +77,15 @@ const REPORT_CARDS = [
     statKey: 'total_teams',
     statLabel: 'Teams',
   },
+  {
+    filename: 'Portal_Activity_Summary.xlsx',
+    title: '8. Portal Activity Summary',
+    description:
+      'Multi-sheet workbook containing Project Titles & Approvals, Weekly Activities & Progress, and Faculty Visit GPS logs.',
+    icon: FileSpreadsheet,
+    statKey: 'total_teams',
+    statLabel: 'Teams',
+  },
 ]
 
 export default function AdminReportsPage() {

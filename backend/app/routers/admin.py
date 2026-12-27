@@ -1,4 +1,5 @@
 import logging
+from datetime import date
 from math import ceil
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Response, UploadFile, status
@@ -10,12 +11,26 @@ from app.cache import cache_delete, cache_get_json, cache_get_or_set_json, cache
 from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_admin
-from app.models import Admin, EmailLog, Faculty, FacultyTeamAllocation, Student, StudentImportLog, Team, TeamMember
+from app.models import (
+    Admin,
+    EmailLog,
+    Faculty,
+    FacultyTeamAllocation,
+    FacultyVisit,
+    ProjectTitleSubmission,
+    Student,
+    StudentImportLog,
+    Team,
+    TeamMember,
+    WeeklyActivity,
+)
 from app.rate_limit import rate_limit
 from app.schemas import (
     AdminDashboardStats,
     AdminEmailOverviewResponse,
     AdminFacultyApprovalSummary,
+    AdminMonitoringOverviewResponse,
+    AdminRecentVisitItem,
     AdminStudentCreateRequest,
     AdminStudentListItem,
     AdminTeamApprovalsResponse,
@@ -63,6 +78,7 @@ from app.services.server_management_service import (
     trigger_server_start,
     trigger_server_stop,
 )
+from app.services.validation import resolve_team_academic_year
 from app.services.student_import_service import (
     _compute_file_hash,
     generate_sample_template_xlsx,
@@ -247,6 +263,134 @@ def get_dashboard_stats(
         validator=lambda d: isinstance(d, dict) and "total_students" in d,
     )
     return AdminDashboardStats(**payload)
+
+
+@router.get(
+    "/monitoring-overview",
+    response_model=AdminMonitoringOverviewResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_admin_monitoring_overview(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    teams = db.query(Team).all()
+    latest_titles_by_team: dict[int, ProjectTitleSubmission] = {}
+    for sub in (
+        db.query(ProjectTitleSubmission)
+        .order_by(ProjectTitleSubmission.version.asc(), ProjectTitleSubmission.id.asc())
+        .all()
+    ):
+        latest_titles_by_team[sub.team_id] = sub
+
+    second_year_teams = 0
+    third_year_teams = 0
+    unclassified_teams = 0
+    titles_not_submitted = 0
+    titles_pending = 0
+    titles_approved = 0
+    titles_rejected = 0
+
+    for t in teams:
+        yr, _, _ = resolve_team_academic_year(t.team_number)
+        if yr == "Second Year":
+            second_year_teams += 1
+        elif yr == "Third Year":
+            third_year_teams += 1
+        else:
+            unclassified_teams += 1
+
+        latest_sub = latest_titles_by_team.get(t.id)
+        t_status = (latest_sub.status if latest_sub else "NOT_SUBMITTED").upper()
+        if t_status == "APPROVED":
+            titles_approved += 1
+        elif t_status in ("PENDING_REVIEW", "PENDING", "RESUBMITTED"):
+            titles_pending += 1
+        elif t_status == "REJECTED":
+            titles_rejected += 1
+        else:
+            titles_not_submitted += 1
+
+    activities = (
+        db.query(WeeklyActivity)
+        .options(joinedload(WeeklyActivity.progress_entries))
+        .all()
+    )
+    today = date.today()
+    activities_completed = 0
+    activities_in_progress = 0
+    activities_not_started = 0
+    activities_overdue = 0
+
+    for act in activities:
+        latest = act.progress_entries[-1] if act.progress_entries else None
+        st = (latest.status if latest else "NOT_STARTED").upper()
+        if st == "COMPLETED":
+            activities_completed += 1
+        elif st == "IN_PROGRESS":
+            activities_in_progress += 1
+        else:
+            activities_not_started += 1
+        if act.due_date and act.due_date < today and st != "COMPLETED":
+            activities_overdue += 1
+
+    visits = (
+        db.query(FacultyVisit)
+        .options(joinedload(FacultyVisit.team), joinedload(FacultyVisit.faculty))
+        .order_by(FacultyVisit.uploaded_at.desc())
+        .all()
+    )
+    visited_team_ids = {v.team_id for v in visits}
+    total_teams_count = len(teams)
+    teams_with_visits = len(visited_team_ids)
+    teams_without_visits = max(0, total_teams_count - teams_with_visits)
+
+    recent_visits = []
+    for v in visits[:10]:
+        team_num = v.team.team_number if v.team else "—"
+        yr, _, _ = resolve_team_academic_year(team_num)
+        recent_visits.append(
+            AdminRecentVisitItem(
+                id=v.id,
+                team_id=v.team_id,
+                team_number=team_num,
+                academic_year=yr,
+                faculty_name=v.faculty.name if v.faculty else "—",
+                uploaded_at=v.uploaded_at,
+                gps_status=v.gps_status,
+                device_latitude=float(v.device_latitude) if v.device_latitude is not None else None,
+                device_longitude=float(v.device_longitude) if v.device_longitude is not None else None,
+                remarks=v.remarks,
+            )
+        )
+
+    return AdminMonitoringOverviewResponse(
+        second_year_teams=second_year_teams,
+        third_year_teams=third_year_teams,
+        unclassified_teams=unclassified_teams,
+        titles_not_submitted=titles_not_submitted,
+        titles_pending=titles_pending,
+        titles_approved=titles_approved,
+        titles_rejected=titles_rejected,
+        total_weekly_activities=len(activities),
+        activities_completed=activities_completed,
+        activities_in_progress=activities_in_progress,
+        activities_not_started=activities_not_started,
+        activities_overdue=activities_overdue,
+        total_visit_records=len(visits),
+        teams_with_visits=teams_with_visits,
+        teams_without_visits=teams_without_visits,
+        recent_visits=recent_visits,
+    )
 
 
 @router.get(
@@ -754,6 +898,7 @@ def download_student_upload_template(
 )
 def list_teams(
     group_name: str | None = Query(default=None),
+    academic_year: str | None = Query(default=None),
     team_size: int | None = Query(default=None, ge=2, le=4),
     section: str | None = Query(default=None),
     search: str | None = Query(default=None),
@@ -771,6 +916,17 @@ def list_teams(
 
     if team_size is not None:
         query = query.filter(Team.team_size == team_size)
+
+    if academic_year and academic_year.strip():
+        ay = academic_year.strip().lower()
+        if ay in ("second year", "ii year", "ii-ii", "25cse"):
+            query = query.filter(Team.team_number.ilike("25CSE%"))
+        elif ay in ("third year", "iii year", "iii-ii", "24cse"):
+            query = query.filter(Team.team_number.ilike("24CSE%"))
+        elif ay == "unclassified":
+            query = query.filter(
+                ~(Team.team_number.ilike("24CSE%") | Team.team_number.ilike("25CSE%"))
+            )
 
     if section and section.strip():
         sec = section.strip().upper()

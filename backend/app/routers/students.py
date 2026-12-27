@@ -1,14 +1,37 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_student
-from app.models import Student, TeamMember
+from app.models import FacultyVisit, Student, TeamMember
 from app.rate_limit import rate_limit
-from app.schemas import StudentMyTeamStatusResponse, StudentProfileResponse
-from app.services.team_service import get_student_team, serialize_team
+from app.schemas import (
+    FacultyVisitItem,
+    ProjectTitleSubmitRequest,
+    ProjectTitleSummary,
+    StudentMyTeamStatusResponse,
+    StudentProfileResponse,
+    TeamContactUpdateRequest,
+    TeamResponse,
+    WeeklyActivityItem,
+    WeeklyProgressUpdateRequest,
+)
+from app.services.project_title_service import (
+    get_student_project_title_summary,
+    submit_student_project_title,
+)
+from app.services.weekly_activity_service import (
+    list_student_weekly_activities,
+    update_student_weekly_progress,
+)
+from app.services.faculty_visit_service import get_student_team_visits
+from app.services.team_service import (
+    get_student_team,
+    serialize_team,
+    update_team_member_contact,
+)
 from app.services.validation import format_cgpa_display, resolve_student_group_display
 
 settings = get_settings()
@@ -119,3 +142,171 @@ def get_my_team_approval_status(
     db: Session = Depends(get_db),
 ):
     return get_my_team_status(student=student, db=db)
+
+
+@router.put(
+    "/my-team/contact",
+    response_model=TeamResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_write",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def update_my_team_contact(
+    payload: TeamContactUpdateRequest,
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return update_team_member_contact(db=db, student=student, payload=payload)
+
+
+@router.get(
+    "/my-team/project-title",
+    response_model=ProjectTitleSummary,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_my_project_title(
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return get_student_project_title_summary(db=db, student=student)
+
+
+@router.post(
+    "/my-team/project-title",
+    response_model=ProjectTitleSummary,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_write",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def submit_my_project_title(
+    payload: ProjectTitleSubmitRequest,
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return submit_student_project_title(db=db, student=student, payload=payload)
+
+
+@router.get(
+    "/my-team/weekly-activities",
+    response_model=list[WeeklyActivityItem],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_my_weekly_activities(
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return list_student_weekly_activities(db=db, student=student)
+
+
+@router.post(
+    "/my-team/weekly-activities/{activity_id}/progress",
+    response_model=WeeklyActivityItem,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_write",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def update_my_weekly_progress(
+    activity_id: int,
+    payload: WeeklyProgressUpdateRequest,
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return update_student_weekly_progress(
+        db=db, student=student, activity_id=activity_id, payload=payload
+    )
+
+
+@router.get(
+    "/my-team/visits",
+    response_model=list[FacultyVisitItem],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_my_team_visits(
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return get_student_team_visits(db=db, student=student)
+
+
+@router.get(
+    "/my-team/visits/{visit_id}/photo",
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_my_team_visit_photo(
+    visit_id: int,
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    team = get_student_team(db, student.id)
+    if team is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team not found.")
+    visit = db.query(FacultyVisit).filter(FacultyVisit.id == visit_id).first()
+    if visit is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Visit record not found.")
+    if visit.team_id != team.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view another team's visit photograph.",
+        )
+    return Response(
+        content=visit.image_data,
+        media_type=visit.content_type,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300"},
+    )

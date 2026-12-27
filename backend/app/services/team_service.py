@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 import json
 import logging
@@ -18,6 +19,7 @@ from app.models import (
     AllocationHistory,
     EmailLog,
     FacultyTeamAllocation,
+    ProjectTitleSubmission,
     Student,
     Team,
     TeamClearAuditLog,
@@ -30,6 +32,7 @@ from app.schemas import (
     CheckContactResponse,
     EmailDeliverySummary,
     EmailLogItem,
+    TeamContactUpdateRequest,
     TeamMemberResponse,
     TeamResponse,
     TeamSubmitRequest,
@@ -49,6 +52,7 @@ from app.services.validation import (
     normalize_mobile,
     normalize_reg_no,
     resolve_student_group_display,
+    resolve_team_academic_year,
     validate_cgpa_value,
 )
 
@@ -105,11 +109,15 @@ def serialize_team(team: Team) -> TeamResponse:
     alloc = getattr(team, "faculty_allocation", None)
     alloc_faculty = getattr(alloc, "faculty", None) if alloc is not None else None
     alloc_faculty_account = getattr(alloc_faculty, "account", None) if alloc_faculty is not None else None
+    team_year, is_known_year, year_note = resolve_team_academic_year(team.team_number)
 
     return TeamResponse(
         id=team.id,
         team_number=team.team_number,
         group_name=team.group_name,
+        academic_year=team_year,
+        is_known_academic_year=is_known_year,
+        academic_year_note=year_note,
         team_size=team.team_size,
         leader_name=leader_member.student_name,
         leader_registration_number=leader_member.registration_number,
@@ -126,6 +134,14 @@ def serialize_team(team: Team) -> TeamResponse:
         rejected_at=getattr(team, "rejected_at", None),
         rejection_reason=getattr(team, "rejection_reason", None),
         submitted_at=team.submitted_at,
+        updated_at=getattr(team, "updated_at", None),
+        updated_by=getattr(team, "updated_by", None),
+        project_title=(
+            __import__(
+                "app.services.project_title_service",
+                fromlist=["build_project_title_summary"],
+            ).build_project_title_summary(getattr(team, "title_submissions", None))
+        ),
         members=[
             TeamMemberResponse(
                 id=m.id,
@@ -171,6 +187,7 @@ def get_student_team(
             joinedload(TeamMember.team).joinedload(Team.terms_acceptance),
             joinedload(TeamMember.team).joinedload(Team.email_logs),
             joinedload(TeamMember.team).joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
+            joinedload(TeamMember.team).joinedload(Team.title_submissions).joinedload(ProjectTitleSubmission.reviewed_by_faculty),
         )
         .populate_existing()
         .filter(condition)
@@ -1020,3 +1037,112 @@ def clear_all_team_registrations(
             "for fresh team registration."
         ),
     }
+
+
+def update_team_member_contact(
+    db: Session,
+    student: Student,
+    payload: TeamContactUpdateRequest,
+) -> TeamResponse:
+    """Allow only the team leader to update contact details for a member of their own team."""
+    team = get_student_team(db, student.id)
+    if team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="You are not currently registered in a team.",
+        )
+
+    leader_member = next((m for m in team.members if m.is_leader), None)
+    is_leader = team.leader_student_id == student.id or (
+        leader_member is not None and leader_member.student_id == student.id
+    )
+    if not is_leader:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the team leader can edit team contact details.",
+        )
+
+    if payload.member_id is not None:
+        target_member = next((m for m in team.members if m.id == payload.member_id), None)
+        if target_member is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only edit contact details for members of your own team.",
+            )
+    else:
+        target_member = leader_member or team.members[0]
+
+    # Check uniqueness against other team members
+    dup_mobile = (
+        db.query(TeamMember)
+        .filter(
+            TeamMember.mobile_number == payload.mobile_number,
+            TeamMember.id != target_member.id,
+        )
+        .first()
+    )
+    if dup_mobile is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=DUPLICATE_MOBILE_MESSAGE,
+        )
+
+    dup_email = (
+        db.query(TeamMember)
+        .filter(
+            func.lower(TeamMember.email) == payload.email.lower(),
+            TeamMember.id != target_member.id,
+        )
+        .first()
+    )
+    if dup_email is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=DUPLICATE_EMAIL_MESSAGE,
+        )
+
+    dup_github = (
+        db.query(TeamMember)
+        .filter(
+            func.lower(TeamMember.github_url) == payload.github_url.lower(),
+            TeamMember.id != target_member.id,
+        )
+        .first()
+    )
+    if dup_github is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This GitHub profile URL is already registered by another student.",
+        )
+
+    dup_linkedin = (
+        db.query(TeamMember)
+        .filter(
+            func.lower(TeamMember.linkedin_url) == payload.linkedin_url.lower(),
+            TeamMember.id != target_member.id,
+        )
+        .first()
+    )
+    if dup_linkedin is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This LinkedIn profile URL is already registered by another student.",
+        )
+
+    target_member.mobile_number = payload.mobile_number
+    target_member.email = payload.email
+    target_member.github_url = payload.github_url
+    target_member.linkedin_url = payload.linkedin_url
+
+    if target_member.student is not None:
+        target_member.student.mobile_number = payload.mobile_number
+        target_member.student.email = payload.email
+
+    team.updated_at = datetime.now(timezone.utc)
+    team.updated_by = student.registration_number
+
+    db.commit()
+    cache_delete("admin:stats:v2", "faculty:dashboard:v1")
+
+    refreshed = get_student_team(db, student.id)
+    return serialize_team(refreshed or team)

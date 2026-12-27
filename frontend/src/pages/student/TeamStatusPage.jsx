@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, Crown, ExternalLink, Lock, ShieldCheck } from 'lucide-react'
+import { ArrowRight, BookOpen, Crown, ExternalLink, Lock, Pencil, ShieldCheck } from 'lucide-react'
 import { api } from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
 import { formatCgpaDisplay } from '../../services/validation'
 import { TeamDetailsSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
+import AuthorizedImage from '../../components/AuthorizedImage'
 
 export default function TeamStatusPage() {
   const { user } = useAuth()
@@ -14,15 +15,38 @@ export default function TeamStatusPage() {
   const [loading, setLoading] = useState(true)
   const [notRegistered, setNotRegistered] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [editOpen, setEditOpen] = useState(false)
+  const [editMemberId, setEditMemberId] = useState('')
+  const [editMobile, setEditMobile] = useState('')
+  const [editEmail, setEditEmail] = useState('')
+  const [editGithub, setEditGithub] = useState('')
+  const [editLinkedin, setEditLinkedin] = useState('')
+  const [editError, setEditError] = useState('')
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [titleInput, setTitleInput] = useState('')
+  const [titleDescInput, setTitleDescInput] = useState('')
+  const [titleSubmitting, setTitleSubmitting] = useState(false)
+  const [titleError, setTitleError] = useState('')
+  const [showTitleHistory, setShowTitleHistory] = useState(false)
+  const [weeklyActivities, setWeeklyActivities] = useState([])
+  const [weeklyDrafts, setWeeklyDrafts] = useState({})
+  const [savingActivityId, setSavingActivityId] = useState(null)
+  const [teamVisits, setTeamVisits] = useState([])
   const showRegistrationSuccess = Boolean(location.state?.registrationSuccess)
 
   useEffect(() => {
-    api
-      .getStudentMyTeam()
-      .then((res) => {
+    Promise.all([
+      api.getStudentMyTeam(),
+      api.getStudentWeeklyActivities().catch(() => []),
+      api.getStudentTeamVisits().catch(() => []),
+    ])
+      .then(([res, acts, visits]) => {
         if (res?.registered && res?.team) {
           setTeam(res.team)
           setNotRegistered(false)
+          setWeeklyActivities(Array.isArray(acts) ? acts : [])
+          setTeamVisits(Array.isArray(visits) ? visits : [])
         } else {
           setTeam(null)
           setNotRegistered(true)
@@ -66,8 +90,117 @@ export default function TeamStatusPage() {
     )
   }
 
+  const isTeamLeader = Boolean(
+    team &&
+      user?.identifier &&
+      (team.leader_registration_number === user.identifier ||
+        (team.members || []).some(
+          (m) => m.registration_number === user.identifier && m.is_leader
+        ))
+  )
+
+  const openEditModal = (targetMember = null) => {
+    if (!team) return
+    const member =
+      targetMember ||
+      (team.members || []).find((m) => m.is_leader) ||
+      (team.members || [])[0]
+    if (!member) return
+    setEditMemberId(String(member.id))
+    setEditMobile(member.mobile_number || '')
+    setEditEmail(member.email || '')
+    setEditGithub(member.github_url || '')
+    setEditLinkedin(member.linkedin_url || '')
+    setEditError('')
+    setEditOpen(true)
+  }
+
+  const handleSelectEditMember = (memberIdStr) => {
+    setEditMemberId(memberIdStr)
+    const found = (team?.members || []).find((m) => String(m.id) === memberIdStr)
+    if (found) {
+      setEditMobile(found.mobile_number || '')
+      setEditEmail(found.email || '')
+      setEditGithub(found.github_url || '')
+      setEditLinkedin(found.linkedin_url || '')
+    }
+  }
+
+  const handleSaveContact = async (e) => {
+    e.preventDefault()
+    setEditError('')
+    setNotice('')
+    setSavingEdit(true)
+    try {
+      const updated = await api.updateStudentTeamContact({
+        member_id: editMemberId ? Number(editMemberId) : null,
+        mobile_number: editMobile.trim(),
+        email: editEmail.trim(),
+        github_url: editGithub.trim(),
+        linkedin_url: editLinkedin.trim(),
+      })
+      setTeam(updated)
+      setEditOpen(false)
+      setNotice('Team contact details updated successfully.')
+    } catch (err) {
+      setEditError(err.message || 'Unable to update team contact details.')
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  const handleSubmitProjectTitle = async (e) => {
+    e.preventDefault()
+    setTitleError('')
+    setNotice('')
+    const cleaned = titleInput.trim()
+    if (cleaned.length < 5) {
+      setTitleError('Project title must be at least 5 characters long.')
+      return
+    }
+    setTitleSubmitting(true)
+    try {
+      const updatedTitle = await api.submitStudentProjectTitle({
+        title: cleaned,
+        description: titleDescInput.trim() || null,
+      })
+      setTeam((prev) => (prev ? { ...prev, project_title: updatedTitle } : prev))
+      setTitleInput('')
+      setTitleDescInput('')
+      setNotice('Project title submitted for faculty review.')
+    } catch (err) {
+      setTitleError(err.message || 'Unable to submit project title.')
+    } finally {
+      setTitleSubmitting(false)
+    }
+  }
+
+  const handleUpdateWeeklyProgress = async (e, act) => {
+    e.preventDefault()
+    setError('')
+    setNotice('')
+    const draft = weeklyDrafts[act.id] || {
+      status: act.current_status || 'IN_PROGRESS',
+      work_summary: act.work_summary || '',
+    }
+    setSavingActivityId(act.id)
+    try {
+      const updated = await api.updateStudentWeeklyProgress(act.id, {
+        status: draft.status,
+        work_summary: draft.work_summary?.trim() || null,
+      })
+      setWeeklyActivities((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))
+      setNotice(`Updated Week ${act.week_number} progress to ${updated.current_status.replace(/_/g, ' ')}.`)
+    } catch (err) {
+      setError(err.message || 'Unable to update weekly activity progress.')
+    } finally {
+      setSavingActivityId(null)
+    }
+  }
+
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 space-y-5">
+      {notice && <AlertBanner type="success">{notice}</AlertBanner>}
       {showRegistrationSuccess ? (
         <AlertBanner type="success" title="Your team has been successfully registered!">
           Team {team.team_number} has been saved and locked. Review your team details below and click Next to proceed to Faculty Selection.
@@ -89,13 +222,13 @@ export default function TeamStatusPage() {
                 Team {team.team_number}
               </h1>
               <p className="text-sm text-slate-200 mt-1">
-                {team.team_size} Members • Sections:{' '}
+                {team.academic_year || 'Unclassified'} • {team.team_size} Members • Sections:{' '}
                 {[...new Set((team.members || []).map((m) => m.section))].join(', ')} • Submitted{' '}
                 {new Date(team.submitted_at).toLocaleString()}
               </p>
             </div>
 
-            <div className="w-full sm:w-auto rounded-2xl bg-white/10 px-4 py-3 text-left sm:text-right border border-[#00FFFF]/25">
+            <div className="w-full sm:w-auto rounded-2xl bg-white/10 px-4 py-3 text-left sm:text-right border border-[#00FFFF]/25 space-y-1.5">
               <p className="text-[11px] uppercase tracking-wider text-[#00FFFF] font-semibold">
                 Team Leader
               </p>
@@ -103,6 +236,16 @@ export default function TeamStatusPage() {
               <p className="text-xs text-slate-200">
                 {team.leader_registration_number}
               </p>
+              {isTeamLeader && (
+                <button
+                  type="button"
+                  onClick={() => openEditModal()}
+                  className="mt-1 inline-flex items-center gap-1.5 rounded-xl bg-[#FF6600] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#e55a00] transition cursor-pointer"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit Team Details
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -315,6 +458,61 @@ export default function TeamStatusPage() {
             </table>
           </div>
 
+          {/* Faculty Visit Records Section */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <h2 className="text-base font-extrabold text-[#010D47]">
+              Recorded Faculty Visits ({teamVisits.length})
+            </h2>
+            {teamVisits.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No faculty visit photographs have been uploaded for your team yet.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {teamVisits.map((v) => {
+                  const lat = v.device_latitude ?? v.exif_latitude
+                  const lon = v.device_longitude ?? v.exif_longitude
+                  return (
+                    <div
+                      key={v.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs"
+                    >
+                      <AuthorizedImage
+                        path={api.getStudentVisitPhotoPath(v.id)}
+                        alt={`Faculty visit for ${team.team_number}`}
+                        className="h-44 w-full rounded-xl object-cover border border-slate-200 bg-white"
+                      />
+                      <p className="text-slate-700">
+                        <strong>Recorded On:</strong>{' '}
+                        {new Date(v.uploaded_at).toLocaleString()}
+                      </p>
+                      {lat !== null && lat !== undefined && lon !== null && lon !== undefined ? (
+                        <p className="text-slate-700">
+                          <strong>GPS Location:</strong> {lat}, {lon}{' '}
+                          <a
+                            href={`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=17/${lat}/${lon}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-bold text-blue-700 hover:underline ml-1"
+                          >
+                            View Map
+                          </a>
+                        </p>
+                      ) : (
+                        <p className="text-slate-500">GPS Location: Unavailable ({v.gps_status})</p>
+                      )}
+                      {v.remarks && (
+                        <p className="text-slate-700">
+                          <strong>Faculty Remarks:</strong> {v.remarks}
+                        </p>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
           {team.terms_acceptance && (
             <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs sm:text-sm text-emerald-900">
               <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
@@ -330,6 +528,315 @@ export default function TeamStatusPage() {
             </div>
           )}
 
+          {team.updated_at && (
+            <p className="text-xs text-slate-500">
+              Last contact update: {new Date(team.updated_at).toLocaleString()}
+              {team.updated_by ? ` by ${team.updated_by}` : ''}
+            </p>
+          )}
+
+          {/* Project Title Submission & Review Section */}
+          {(() => {
+            const pt = team.project_title || { status: 'NOT_SUBMITTED', history: [] }
+            const ptStatus = pt.status || 'NOT_SUBMITTED'
+            const canSubmitOrRevise =
+              isTeamLeader &&
+              Boolean(team.allocated_faculty_id) &&
+              (ptStatus === 'NOT_SUBMITTED' || ptStatus === 'REJECTED')
+            const tone =
+              ptStatus === 'APPROVED'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : ptStatus === 'REJECTED'
+                ? 'border-red-200 bg-red-50 text-red-900'
+                : ptStatus === 'PENDING_REVIEW' || ptStatus === 'RESUBMITTED'
+                ? 'border-amber-200 bg-amber-50 text-amber-900'
+                : 'border-slate-200 bg-slate-50 text-slate-800'
+
+            return (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="h-5 w-5 text-[#FF6600]" />
+                    <h2 className="text-base font-extrabold text-[#010D47]">
+                      Project Title &amp; Review
+                    </h2>
+                  </div>
+                  <span
+                    className={`rounded-full border px-3 py-1 text-xs font-bold ${tone}`}
+                  >
+                    {ptStatus.replace(/_/g, ' ')}
+                  </span>
+                </div>
+
+                {pt.current_title ? (
+                  <div className={`rounded-xl border p-4 space-y-1.5 text-xs ${tone}`}>
+                    <p className="text-sm font-extrabold">{pt.current_title}</p>
+                    {pt.description && <p className="opacity-90">{pt.description}</p>}
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 opacity-85">
+                      {pt.submitted_at && (
+                        <span>
+                          Submitted: {new Date(pt.submitted_at).toLocaleString()}
+                        </span>
+                      )}
+                      {pt.updated_at && (
+                        <span>
+                          Last Updated: {new Date(pt.updated_at).toLocaleString()}
+                        </span>
+                      )}
+                      {pt.reviewed_at && (
+                        <span>
+                          Reviewed: {new Date(pt.reviewed_at).toLocaleString()}
+                        </span>
+                      )}
+                      {pt.reviewed_by_faculty_name && (
+                        <span>Faculty: {pt.reviewed_by_faculty_name}</span>
+                      )}
+                    </div>
+                    {ptStatus === 'REJECTED' && (
+                      <div className="mt-2 rounded-lg bg-white/80 p-3 text-red-900 space-y-1">
+                        {pt.rejection_reason && (
+                          <p>
+                            <strong>Reason for Rejection:</strong> {pt.rejection_reason}
+                          </p>
+                        )}
+                        {pt.faculty_suggestions && (
+                          <p>
+                            <strong>Faculty Suggestions:</strong> {pt.faculty_suggestions}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-600">
+                    Status: <strong>NOT SUBMITTED</strong>.{' '}
+                    {!team.allocated_faculty_id
+                      ? 'Select a Faculty Guide first before submitting your project title.'
+                      : isTeamLeader
+                      ? 'Submit your team project title below for faculty review.'
+                      : 'Waiting for your team leader to submit the project title.'}
+                  </p>
+                )}
+
+                {canSubmitOrRevise && (
+                  <form onSubmit={handleSubmitProjectTitle} className="space-y-3 pt-1">
+                    {titleError && <AlertBanner type="error">{titleError}</AlertBanner>}
+                    <div>
+                      <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                        {ptStatus === 'REJECTED'
+                          ? 'Revised Project Title *'
+                          : 'Project Title *'}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={titleInput}
+                        onChange={(e) => setTitleInput(e.target.value)}
+                        placeholder="Enter your project title (minimum 5 characters)"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-[#010D47]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                        Brief Description (Optional)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={titleDescInput}
+                        onChange={(e) => setTitleDescInput(e.target.value)}
+                        placeholder="Short summary of project scope or objective"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-[#010D47]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={titleSubmitting}
+                      className="btn-primary py-2 px-5 text-xs sm:text-sm"
+                    >
+                      {titleSubmitting
+                        ? 'Submitting...'
+                        : ptStatus === 'REJECTED'
+                        ? 'Resubmit Project Title'
+                        : 'Submit Project Title'}
+                    </button>
+                  </form>
+                )}
+
+                {Array.isArray(pt.history) && pt.history.length > 0 && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowTitleHistory((v) => !v)}
+                      className="text-xs font-bold text-[#010D47] hover:text-[#FF6600] cursor-pointer"
+                    >
+                      {showTitleHistory
+                        ? 'Hide Submission History'
+                        : `View Submission & Review History (${pt.history.length})`}
+                    </button>
+                    {showTitleHistory && (
+                      <div className="mt-2 space-y-2">
+                        {pt.history.map((h) => (
+                          <div
+                            key={h.id}
+                            className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-1"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-[#010D47]">
+                                v{h.version}: {h.title}
+                              </span>
+                              <span className="font-bold text-slate-600">
+                                {h.status.replace(/_/g, ' ')}
+                              </span>
+                            </div>
+                            <p className="text-slate-500">
+                              Submitted {new Date(h.submitted_at).toLocaleString()} by{' '}
+                              {h.submitted_by}
+                              {h.reviewed_at
+                                ? ` • Reviewed ${new Date(h.reviewed_at).toLocaleString()}`
+                                : ''}
+                            </p>
+                            {h.rejection_reason && (
+                              <p className="text-red-800">
+                                <strong>Reason:</strong> {h.rejection_reason}
+                              </p>
+                            )}
+                            {h.faculty_suggestions && (
+                              <p className="text-slate-700">
+                                <strong>Suggestions:</strong> {h.faculty_suggestions}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+
+          {/* Weekly Activities & Progress Section */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-[#010D47]">
+                Weekly Activities ({weeklyActivities.length})
+              </h2>
+              <span className="text-xs text-slate-500">
+                {isTeamLeader
+                  ? 'Team Leader can update weekly completion status and work summary.'
+                  : 'View weekly milestones assigned by your faculty guide.'}
+              </span>
+            </div>
+
+            {weeklyActivities.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No weekly activities have been assigned by your faculty guide yet.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {weeklyActivities.map((act) => {
+                  const draft = weeklyDrafts[act.id] || {
+                    status: act.current_status || 'NOT_STARTED',
+                    work_summary: act.work_summary || '',
+                  }
+                  return (
+                    <div
+                      key={act.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-full bg-orange-100 px-2.5 py-0.5 font-bold text-orange-800">
+                            Week {act.week_number}
+                          </span>
+                          <span className="font-extrabold text-sm text-[#010D47]">
+                            {act.title}
+                          </span>
+                        </div>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 font-bold ${
+                            act.current_status === 'COMPLETED'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : act.current_status === 'IN_PROGRESS'
+                              ? 'bg-blue-100 text-blue-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {act.current_status.replace(/_/g, ' ')}
+                        </span>
+                      </div>
+                      <p className="text-slate-700">{act.description}</p>
+                      <p className="text-slate-600">
+                        <strong>Expected Work:</strong> {act.expected_work}
+                      </p>
+                      <p className="text-slate-500">
+                        Due Date: {act.due_date}
+                        {act.submitted_by
+                          ? ` • Last updated by ${act.submitted_by} on ${new Date(act.submitted_at).toLocaleString()}`
+                          : ''}
+                      </p>
+                      {act.work_summary && (
+                        <p className="rounded-lg bg-white p-2 text-slate-700 border border-slate-200">
+                          <strong>Latest Work Summary:</strong> {act.work_summary}
+                        </p>
+                      )}
+                      {isTeamLeader && (
+                        <form
+                          onSubmit={(e) => handleUpdateWeeklyProgress(e, act)}
+                          className="pt-2 grid grid-cols-1 gap-2 sm:grid-cols-4 items-end"
+                        >
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              Completion Status
+                            </label>
+                            <select
+                              value={draft.status}
+                              onChange={(e) =>
+                                setWeeklyDrafts((prev) => ({
+                                  ...prev,
+                                  [act.id]: { ...draft, status: e.target.value },
+                                }))
+                              }
+                              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                            >
+                              <option value="NOT_STARTED">NOT_STARTED</option>
+                              <option value="IN_PROGRESS">IN_PROGRESS</option>
+                              <option value="COMPLETED">COMPLETED</option>
+                            </select>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              Weekly Work Summary
+                            </label>
+                            <input
+                              type="text"
+                              value={draft.work_summary}
+                              onChange={(e) =>
+                                setWeeklyDrafts((prev) => ({
+                                  ...prev,
+                                  [act.id]: { ...draft, work_summary: e.target.value },
+                                }))
+                              }
+                              placeholder="Summarize completed work..."
+                              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                            />
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={savingActivityId === act.id}
+                            className="btn-primary py-1.5 px-4 text-xs"
+                          >
+                            {savingActivityId === act.id ? 'Saving...' : 'Update Progress'}
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
             <p className="text-xs sm:text-sm text-slate-500">
               Proceed to select your team&apos;s Faculty Guide.
@@ -344,6 +851,122 @@ export default function TeamStatusPage() {
           </div>
         </div>
       </div>
+
+      {editOpen && isTeamLeader && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveContact}
+            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div>
+              <h3 className="text-lg font-extrabold text-[#010D47]">
+                Edit Team Contact Details
+              </h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Only the team leader can update permitted contact details for members of Team {team.team_number}.
+              </p>
+            </div>
+
+            {editError && <AlertBanner type="error">{editError}</AlertBanner>}
+
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                Team Member
+              </label>
+              <select
+                value={editMemberId}
+                onChange={(e) => handleSelectEditMember(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#010D47]"
+              >
+                {(team.members || []).map((m) => (
+                  <option key={m.id} value={String(m.id)}>
+                    {m.student_name} ({m.registration_number}){m.is_leader ? ' — Leader' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                  Mobile Number *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={editMobile}
+                  onChange={(e) => setEditMobile(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                  Email ID *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  placeholder="student@example.com"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                GitHub URL *
+              </label>
+              <input
+                type="url"
+                required
+                value={editGithub}
+                onChange={(e) => setEditGithub(e.target.value)}
+                placeholder="https://github.com/username"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                LinkedIn URL *
+              </label>
+              <input
+                type="url"
+                required
+                value={editLinkedin}
+                onChange={(e) => setEditLinkedin(e.target.value)}
+                placeholder="https://www.linkedin.com/in/username"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => setEditOpen(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="btn-primary px-4 py-2 text-xs"
+              >
+                {savingEdit ? 'Saving...' : 'Save Contact Details'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   )
 }

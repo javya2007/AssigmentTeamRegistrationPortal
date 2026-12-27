@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -154,6 +155,10 @@ class Team(Base):
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     leader: Mapped["Student"] = relationship(back_populates="led_team")
     members: Mapped[list["TeamMember"]] = relationship(
@@ -171,6 +176,11 @@ class Team(Base):
     )
     faculty_allocation: Mapped["FacultyTeamAllocation | None"] = relationship(
         back_populates="team", uselist=False, cascade="all, delete-orphan"
+    )
+    title_submissions: Mapped[list["ProjectTitleSubmission"]] = relationship(
+        back_populates="team",
+        cascade="all, delete-orphan",
+        order_by="ProjectTitleSubmission.version.asc()",
     )
 
 
@@ -831,3 +841,165 @@ class TeamEvaluation(Base):
         onupdate=func.now(),
         nullable=False,
     )
+
+
+
+class ProjectTitleSubmission(Base):
+    __tablename__ = "project_title_submissions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING_REVIEW', 'APPROVED', 'REJECTED', 'RESUBMITTED')",
+            name="ck_project_title_submissions_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False,
+        default="PENDING_REVIEW",
+        server_default=text("'PENDING_REVIEW'"),
+        index=True,
+    )
+    submitted_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    reviewed_by_faculty_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    faculty_suggestions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    team: Mapped["Team"] = relationship(back_populates="title_submissions")
+    reviewed_by_faculty: Mapped["Faculty | None"] = relationship()
+
+
+
+class WeeklyActivity(Base):
+    __tablename__ = "weekly_activities"
+    __table_args__ = (
+        CheckConstraint(
+            "week_number BETWEEN 1 AND 52",
+            name="ck_weekly_activities_week_number",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    faculty_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    week_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(250), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    expected_work: Mapped[str] = mapped_column(Text, nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    due_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    faculty: Mapped["Faculty"] = relationship()
+    team: Mapped["Team"] = relationship()
+    progress_entries: Mapped[list["WeeklyProgress"]] = relationship(
+        back_populates="activity",
+        cascade="all, delete-orphan",
+        order_by="WeeklyProgress.id.asc()",
+    )
+
+
+class WeeklyProgress(Base):
+    __tablename__ = "weekly_progress"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('NOT_STARTED', 'IN_PROGRESS', 'COMPLETED')",
+            name="ck_weekly_progress_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    activity_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("weekly_activities.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="NOT_STARTED",
+        server_default=text("'NOT_STARTED'"),
+        index=True,
+    )
+    work_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submitted_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    activity: Mapped["WeeklyActivity"] = relationship(back_populates="progress_entries")
+
+
+
+class FacultyVisit(Base):
+    __tablename__ = "faculty_visits"
+    __table_args__ = (
+        CheckConstraint(
+            "gps_status IN ('DEVICE_PROVIDED', 'EXIF_ONLY', 'DENIED', 'UNAVAILABLE')",
+            name="ck_faculty_visits_gps_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    faculty_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    image_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    device_latitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
+    device_longitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
+    gps_status: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False,
+        default="UNAVAILABLE",
+        server_default=text("'UNAVAILABLE'"),
+    )
+    exif_latitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
+    exif_longitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
+    exif_captured_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+
+    faculty: Mapped["Faculty"] = relationship()
+    team: Mapped["Team"] = relationship()

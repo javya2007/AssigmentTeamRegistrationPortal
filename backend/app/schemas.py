@@ -128,6 +128,54 @@ class StudentMyTeamStatusResponse(BaseModel):
     team: "TeamResponse | None" = None
 
 
+class TeamContactUpdateRequest(BaseModel):
+    member_id: int | None = Field(default=None, ge=1)
+    mobile_number: str = Field(..., min_length=10, max_length=20)
+    email: str = Field(..., min_length=5, max_length=255)
+    github_url: str = Field(..., min_length=10, max_length=500)
+    linkedin_url: str = Field(..., min_length=10, max_length=500)
+
+    @field_validator("mobile_number")
+    @classmethod
+    def check_mobile(cls, v: str) -> str:
+        cleaned = normalize_mobile(v)
+        if not MOBILE_REGEX.match(cleaned):
+            raise ValueError("Enter a valid 10-digit Indian mobile number starting with 6-9.")
+        return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        cleaned = normalize_email(v)
+        if not EMAIL_REGEX.match(cleaned):
+            raise ValueError("Enter a valid email address.")
+        return cleaned
+
+    @field_validator("github_url")
+    @classmethod
+    def check_github(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned.lower().startswith(("http://", "https://")):
+            cleaned = f"https://{cleaned}"
+        if cleaned.lower().startswith("http://"):
+            cleaned = "https://" + cleaned[7:]
+        if not GITHUB_REGEX.match(cleaned):
+            raise ValueError("Enter a valid GitHub profile URL (https://github.com/username).")
+        return cleaned
+
+    @field_validator("linkedin_url")
+    @classmethod
+    def check_linkedin(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned.lower().startswith(("http://", "https://")):
+            cleaned = f"https://{cleaned}"
+        if cleaned.lower().startswith("http://"):
+            cleaned = "https://" + cleaned[7:]
+        if not LINKEDIN_REGEX.match(cleaned):
+            raise ValueError("Enter a valid LinkedIn profile URL (https://www.linkedin.com/in/username).")
+        return cleaned
+
+
 class VerifyMemberRequest(BaseModel):
     registration_number: str = Field(..., min_length=4, max_length=32)
     student_name: str | None = Field(default=None, max_length=150)
@@ -566,6 +614,9 @@ class TeamResponse(BaseModel):
     id: int
     team_number: str
     group_name: str
+    academic_year: str = "Unclassified"
+    is_known_academic_year: bool = True
+    academic_year_note: str | None = None
     team_size: int
     leader_name: str
     leader_registration_number: str
@@ -579,6 +630,9 @@ class TeamResponse(BaseModel):
     rejected_at: datetime | None = None
     rejection_reason: str | None = None
     submitted_at: datetime
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+    project_title: "ProjectTitleSummary | None" = None
     members: list[TeamMemberResponse]
     terms_acceptance: TermsAcceptanceResponse | None = None
     email_logs: list[EmailLogItem] = []
@@ -841,6 +895,9 @@ class TeamImportErrorRow(BaseModel):
 class TeamImportPreviewItem(BaseModel):
     team_number: str
     group_name: str
+    academic_year: str = "Unclassified"
+    is_known_academic_year: bool = True
+    academic_year_note: str | None = None
     team_size: int
     leader_registration_number: str
     leader_name: str
@@ -978,6 +1035,9 @@ class FacultyAllocatedTeamItem(BaseModel):
     team_number: str
     team_size: int
     group_name: str
+    academic_year: str = "Unclassified"
+    is_known_academic_year: bool = True
+    academic_year_note: str | None = None
     leader_name: str
     leader_registration_number: str
     is_locked: bool
@@ -988,6 +1048,7 @@ class FacultyAllocatedTeamItem(BaseModel):
     allocated_by: str
     allocated_at: datetime
     submitted_at: datetime
+    project_title: "ProjectTitleSummary | None" = None
     members: list[TeamMemberResponse] = []
 
 
@@ -1371,6 +1432,148 @@ class TeamApprovalDecisionResponse(BaseModel):
     rejection_reason: str | None = None
 
 
+class FacultyClearAssignedTeamsRequest(BaseModel):
+    confirm_text: str = Field(..., min_length=3, max_length=40)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class FacultyClearAssignedTeamsResponse(BaseModel):
+    ok: bool = True
+    cleared_count: int
+    affected_team_numbers: list[str] = []
+    message: str
+
+
+class WeeklyActivityCreateRequest(BaseModel):
+    team_id: int = Field(..., ge=1)
+    week_number: int = Field(..., ge=1, le=52)
+    title: str = Field(..., min_length=3, max_length=250)
+    description: str = Field(..., min_length=5, max_length=2000)
+    expected_work: str = Field(..., min_length=3, max_length=2000)
+    start_date: date
+    due_date: date
+
+    @field_validator("title", "description", "expected_work")
+    @classmethod
+    def clean_text(cls, v: str) -> str:
+        cleaned = " ".join((v or "").strip().split())
+        if len(cleaned) < 3:
+            raise ValueError("Field must not be empty.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.due_date < self.start_date:
+            raise ValueError("Due date must be on or after start date.")
+        return self
+
+
+class WeeklyActivityUpdateRequest(BaseModel):
+    week_number: int | None = Field(default=None, ge=1, le=52)
+    title: str | None = Field(default=None, min_length=3, max_length=250)
+    description: str | None = Field(default=None, min_length=5, max_length=2000)
+    expected_work: str | None = Field(default=None, min_length=3, max_length=2000)
+    start_date: date | None = None
+    due_date: date | None = None
+
+
+class WeeklyProgressUpdateRequest(BaseModel):
+    status: str = Field(...)
+    work_summary: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, v: str) -> str:
+        cleaned = (v or "").strip().upper()
+        if cleaned not in ("NOT_STARTED", "IN_PROGRESS", "COMPLETED"):
+            raise ValueError("Status must be NOT_STARTED, IN_PROGRESS, or COMPLETED.")
+        return cleaned
+
+    @field_validator("work_summary")
+    @classmethod
+    def clean_summary(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = " ".join(v.strip().split())
+        return cleaned or None
+
+
+class WeeklyProgressEntryItem(BaseModel):
+    id: int
+    status: str
+    work_summary: str | None = None
+    submitted_by: str
+    submitted_at: datetime
+
+
+class WeeklyActivityItem(BaseModel):
+    id: int
+    faculty_id: int
+    faculty_name: str | None = None
+    team_id: int
+    team_number: str
+    academic_year: str
+    week_number: int
+    title: str
+    description: str
+    expected_work: str
+    start_date: date
+    due_date: date
+    current_status: str = "NOT_STARTED"
+    work_summary: str | None = None
+    submitted_by: str | None = None
+    submitted_at: datetime | None = None
+    is_overdue: bool = False
+    created_at: datetime
+    updated_at: datetime
+    progress_history: list[WeeklyProgressEntryItem] = []
+
+
+class FacultyWeeklyActivitiesResponse(BaseModel):
+    total_activities: int
+    completed_count: int
+    in_progress_count: int
+    not_started_count: int
+    overdue_count: int
+    activities: list[WeeklyActivityItem] = []
+
+
+class FacultyVisitItem(BaseModel):
+    id: int
+    faculty_id: int
+    faculty_name: str | None = None
+    team_id: int
+    team_number: str
+    academic_year: str
+    file_name: str
+    content_type: str
+    file_size_bytes: int
+    device_latitude: float | None = None
+    device_longitude: float | None = None
+    gps_status: str
+    exif_latitude: float | None = None
+    exif_longitude: float | None = None
+    exif_captured_at: str | None = None
+    remarks: str | None = None
+    uploaded_at: datetime
+
+
+class VisitTrendBucket(BaseModel):
+    period: str
+    visit_count: int
+
+
+class FacultyVisitsResponse(BaseModel):
+    total_assigned_teams: int
+    teams_with_visits: int
+    teams_without_visits: int
+    total_visit_records: int
+    last_recorded_visit_at: datetime | None = None
+    weekly_trends: list[VisitTrendBucket] = []
+    monthly_trends: list[VisitTrendBucket] = []
+    visits: list[FacultyVisitItem] = []
+
+
 class AdminFacultyApprovalSummary(BaseModel):
     faculty_id: int
     faculty_name: str
@@ -1390,9 +1593,107 @@ class AdminTeamApprovalsResponse(BaseModel):
     teams: list[TeamResponse] = []
 
 
+class ProjectTitleSubmitRequest(BaseModel):
+    title: str = Field(..., min_length=5, max_length=300)
+    description: str | None = Field(default=None, max_length=1500)
+
+    @field_validator("title")
+    @classmethod
+    def clean_title(cls, v: str) -> str:
+        cleaned = " ".join((v or "").strip().split())
+        if len(cleaned) < 5:
+            raise ValueError("Project title must be at least 5 characters long.")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def clean_desc(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = " ".join(v.strip().split())
+        return cleaned or None
+
+
+class ProjectTitleRejectRequest(BaseModel):
+    rejection_reason: str = Field(..., min_length=5, max_length=1000)
+    faculty_suggestions: str = Field(..., min_length=5, max_length=1500)
+
+    @field_validator("rejection_reason", "faculty_suggestions")
+    @classmethod
+    def clean_feedback(cls, v: str) -> str:
+        cleaned = " ".join((v or "").strip().split())
+        if len(cleaned) < 5:
+            raise ValueError("Provide at least 5 characters.")
+        return cleaned
+
+
+class ProjectTitleSubmissionItem(BaseModel):
+    id: int
+    version: int
+    title: str
+    description: str | None = None
+    status: str
+    submitted_by: str
+    submitted_at: datetime
+    reviewed_by_faculty_id: int | None = None
+    reviewed_by_faculty_name: str | None = None
+    reviewed_at: datetime | None = None
+    rejection_reason: str | None = None
+    faculty_suggestions: str | None = None
+    updated_at: datetime
+
+
+class ProjectTitleSummary(BaseModel):
+    status: str = "NOT_SUBMITTED"
+    current_title: str | None = None
+    description: str | None = None
+    submitted_by: str | None = None
+    submitted_at: datetime | None = None
+    updated_at: datetime | None = None
+    reviewed_at: datetime | None = None
+    reviewed_by_faculty_id: int | None = None
+    reviewed_by_faculty_name: str | None = None
+    rejection_reason: str | None = None
+    faculty_suggestions: str | None = None
+    version: int = 0
+    history: list[ProjectTitleSubmissionItem] = []
+
+
 class FacultyPortalDashboardResponse(BaseModel):
     account: FacultyAccountItem
     faculty_selection_status: str = "RUNNING"
     faculty_profile: FacultySummaryItem | None = None
     allocated_teams: list[FacultyAllocatedTeamItem] = []
     evaluations: dict[int, TeamEvaluationItem] = {}
+
+
+class AdminRecentVisitItem(BaseModel):
+    id: int
+    team_id: int
+    team_number: str
+    academic_year: str
+    faculty_name: str
+    uploaded_at: datetime
+    gps_status: str
+    device_latitude: float | None = None
+    device_longitude: float | None = None
+    remarks: str | None = None
+
+
+class AdminMonitoringOverviewResponse(BaseModel):
+    second_year_teams: int = 0
+    third_year_teams: int = 0
+    unclassified_teams: int = 0
+    titles_not_submitted: int = 0
+    titles_pending: int = 0
+    titles_approved: int = 0
+    titles_rejected: int = 0
+    total_weekly_activities: int = 0
+    activities_completed: int = 0
+    activities_in_progress: int = 0
+    activities_not_started: int = 0
+    activities_overdue: int = 0
+    total_visit_records: int = 0
+    teams_with_visits: int = 0
+    teams_without_visits: int = 0
+    recent_visits: list[AdminRecentVisitItem] = []

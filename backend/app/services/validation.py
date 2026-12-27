@@ -23,6 +23,32 @@ GROUP_PREFIXES: dict[str, str] = {
 TEAM_BATCH_COUNTER_KEY = "24CSE"
 TEAM_BATCH_PREFIX = "24CSE"
 
+TEAM_NUMBER_FORMAT_REGEX = re.compile(r"^[0-9]{2}CSE[0-9]{3,}$")
+TEAM_YEAR_SERIES_MAP: dict[str, str] = {
+    "24CSE": "Third Year",
+    "25CSE": "Second Year",
+}
+
+
+def resolve_team_academic_year(team_number: str | None) -> tuple[str, bool, str | None]:
+    """Identify academic year strictly from team_number prefix without guessing unknown series."""
+    cleaned = (team_number or "").strip().upper()
+    if not TEAM_NUMBER_FORMAT_REGEX.match(cleaned):
+        return (
+            "Unclassified",
+            False,
+            f"Unrecognized team number format '{cleaned or 'empty'}'; configure manual mapping.",
+        )
+    prefix = cleaned[:5]
+    mapped = TEAM_YEAR_SERIES_MAP.get(prefix)
+    if mapped is not None:
+        return mapped, True, None
+    return (
+        "Unclassified",
+        False,
+        f"Unrecognized team-number prefix '{prefix}'; configure academic year mapping.",
+    )
+
 GROUP_CODE_TO_DISPLAY: dict[str, str] = {
     "A": "Group A",
     "B": "Group B",

@@ -25,6 +25,7 @@ import ConfirmDialog from '../../components/ConfirmDialog'
 
 export default function AdminDashboardPage() {
   const [stats, setStats] = useState(null)
+  const [monitoring, setMonitoring] = useState(null)
   const [facultyOverview, setFacultyOverview] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -44,11 +45,13 @@ export default function AdminDashboardPage() {
     setLoading(true)
     Promise.all([
       api.getAdminStats(),
+      api.getAdminMonitoringOverview().catch(() => null),
       api.getFacultyOverview().catch(() => null),
       api.getAdminServerStatus().catch(() => null),
     ])
-      .then(([stData, facData, srvData]) => {
+      .then(([stData, monData, facData, srvData]) => {
         setStats(stData)
+        if (monData) setMonitoring(monData)
         setFacultyOverview(facData)
         if (srvData) setServerStatus(srvData)
       })
@@ -574,6 +577,116 @@ export default function AdminDashboardPage() {
             Open Faculty Management
           </Link>
         </div>
+
+      {monitoring && (
+        <div className="portal-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#010D47]">
+                Academic Year, Project Titles, Weekly Progress &amp; Faculty Visits
+              </h2>
+              <p className="text-xs text-slate-500">
+                Live portal monitoring across Second Year (25CSE), Third Year (24CSE), title approvals, weekly milestones, and GPS visit uploads.
+              </p>
+            </div>
+            <Link to="/admin/reports" className="btn-secondary py-2 px-4 text-xs sm:text-sm">
+              <FileSpreadsheet className="h-4 w-4 text-[#00FFFF]" />
+              Export Activity Workbook
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-4 space-y-2">
+              <p className="text-xs font-extrabold uppercase text-[#010D47]">Year-Wise Teams</p>
+              <div className="text-xs text-slate-700 space-y-1">
+                <p>Second Year (25CSE): <strong>{monitoring.second_year_teams}</strong></p>
+                <p>Third Year (24CSE): <strong>{monitoring.third_year_teams}</strong></p>
+                {monitoring.unclassified_teams > 0 && (
+                  <p>Unclassified: <strong>{monitoring.unclassified_teams}</strong></p>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-4 space-y-2">
+              <p className="text-xs font-extrabold uppercase text-[#010D47]">Project Title Reviews</p>
+              <div className="text-xs text-slate-700 space-y-1">
+                <p>Approved: <strong className="text-emerald-700">{monitoring.titles_approved}</strong></p>
+                <p>Pending: <strong className="text-amber-700">{monitoring.titles_pending}</strong></p>
+                <p>Rejected: <strong className="text-red-700">{monitoring.titles_rejected}</strong></p>
+                <p>Not Submitted: <strong>{monitoring.titles_not_submitted}</strong></p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-4 space-y-2">
+              <p className="text-xs font-extrabold uppercase text-[#010D47]">Weekly Activities</p>
+              <div className="text-xs text-slate-700 space-y-1">
+                <p>Total Milestones: <strong>{monitoring.total_weekly_activities}</strong></p>
+                <p>Completed: <strong className="text-emerald-700">{monitoring.activities_completed}</strong></p>
+                <p>In Progress: <strong className="text-blue-700">{monitoring.activities_in_progress}</strong></p>
+                <p>Overdue: <strong className="text-red-700">{monitoring.activities_overdue}</strong></p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-4 space-y-2">
+              <p className="text-xs font-extrabold uppercase text-[#010D47]">Faculty Visits</p>
+              <div className="text-xs text-slate-700 space-y-1">
+                <p>Total Visit Records: <strong>{monitoring.total_visit_records}</strong></p>
+                <p>Teams With Visits: <strong className="text-emerald-700">{monitoring.teams_with_visits}</strong></p>
+                <p>Teams Pending Visit: <strong className="text-amber-700">{monitoring.teams_without_visits}</strong></p>
+              </div>
+            </div>
+          </div>
+
+          {monitoring.recent_visits?.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-extrabold uppercase text-[#010D47]">
+                Recent Faculty Visit Logs
+              </p>
+              <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                <table className="min-w-full divide-y divide-slate-200 text-xs">
+                  <thead className="bg-slate-50 text-left font-bold text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2">Team</th>
+                      <th className="px-3 py-2">Year</th>
+                      <th className="px-3 py-2">Faculty</th>
+                      <th className="px-3 py-2">Uploaded</th>
+                      <th className="px-3 py-2">GPS</th>
+                      <th className="px-3 py-2">Remarks</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {monitoring.recent_visits.map((v) => (
+                      <tr key={v.id}>
+                        <td className="px-3 py-2 font-bold text-[#010D47]">{v.team_number}</td>
+                        <td className="px-3 py-2 text-slate-600">{v.academic_year}</td>
+                        <td className="px-3 py-2 text-slate-700">{v.faculty_name}</td>
+                        <td className="px-3 py-2 text-slate-500">
+                          {new Date(v.uploaded_at).toLocaleString()}
+                        </td>
+                        <td className="px-3 py-2">
+                          {v.device_latitude != null && v.device_longitude != null ? (
+                            <a
+                              href={`https://www.openstreetmap.org/?mlat=${v.device_latitude}&mlon=${v.device_longitude}#map=16/${v.device_latitude}/${v.device_longitude}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="font-semibold text-blue-700 underline"
+                            >
+                              {v.device_latitude.toFixed(4)}, {v.device_longitude.toFixed(4)}
+                            </a>
+                          ) : (
+                            <span className="text-slate-400">{v.gps_status}</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-slate-600">{v.remarks || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[

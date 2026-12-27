@@ -247,6 +247,76 @@ def ensure_team_approval_schema(target_engine=None) -> None:
         logging.getLogger(__name__).exception("ensure_team_approval_schema check failed")
 
 
+def ensure_team_contact_audit_schema(target_engine=None) -> None:
+    """Idempotently add updated_at and updated_by columns to teams if missing."""
+    eng = target_engine or engine
+    import_all_models()
+
+    try:
+        with eng.begin() as conn:
+            insp = inspect(conn)
+            if "teams" in set(insp.get_table_names()):
+                existing_cols = {c["name"] for c in insp.get_columns("teams")}
+                ts_type = "TIMESTAMP WITH TIME ZONE" if eng.dialect.name == "postgresql" else "DATETIME"
+                if "updated_at" not in existing_cols:
+                    conn.execute(text(f"ALTER TABLE teams ADD COLUMN updated_at {ts_type}"))
+                if "updated_by" not in existing_cols:
+                    conn.execute(text("ALTER TABLE teams ADD COLUMN updated_by VARCHAR(64)"))
+    except Exception:
+        logging.getLogger(__name__).exception("ensure_team_contact_audit_schema check failed")
+
+
+def ensure_project_title_schema(target_engine=None) -> None:
+    """Idempotently create project_title_submissions table if missing."""
+    eng = target_engine or engine
+    import_all_models()
+    from app.models import ProjectTitleSubmission
+
+    try:
+        with eng.begin() as conn:
+            Base.metadata.create_all(
+                bind=conn,
+                tables=[ProjectTitleSubmission.__table__],
+                checkfirst=True,
+            )
+    except Exception:
+        logging.getLogger(__name__).exception("ensure_project_title_schema check failed")
+
+
+def ensure_weekly_activities_schema(target_engine=None) -> None:
+    """Idempotently create weekly_activities and weekly_progress tables if missing."""
+    eng = target_engine or engine
+    import_all_models()
+    from app.models import WeeklyActivity, WeeklyProgress
+
+    try:
+        with eng.begin() as conn:
+            Base.metadata.create_all(
+                bind=conn,
+                tables=[WeeklyActivity.__table__, WeeklyProgress.__table__],
+                checkfirst=True,
+            )
+    except Exception:
+        logging.getLogger(__name__).exception("ensure_weekly_activities_schema check failed")
+
+
+def ensure_faculty_visits_schema(target_engine=None) -> None:
+    """Idempotently create faculty_visits table if missing."""
+    eng = target_engine or engine
+    import_all_models()
+    from app.models import FacultyVisit
+
+    try:
+        with eng.begin() as conn:
+            Base.metadata.create_all(
+                bind=conn,
+                tables=[FacultyVisit.__table__],
+                checkfirst=True,
+            )
+    except Exception:
+        logging.getLogger(__name__).exception("ensure_faculty_visits_schema check failed")
+
+
 _SCHEMA_CHECK_TTL_SECONDS = 30.0
 _last_schema_ok_at: float = 0.0
 _last_schema_missing: list[str] = list(REQUIRED_TABLES)

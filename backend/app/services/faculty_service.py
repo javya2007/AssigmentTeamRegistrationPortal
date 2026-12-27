@@ -20,6 +20,7 @@ from app.models import (
     FacultyAuditLog,
     FacultySubjectAllocation,
     FacultyTeamAllocation,
+    ProjectTitleSubmission,
     Student,
     Team,
     TeamEvaluation,
@@ -34,6 +35,8 @@ from app.schemas import (
     FacultyAccountProvisionAllResponse,
     FacultyAccountResetResponse,
     FacultyAllocatedTeamItem,
+    FacultyClearAssignedTeamsRequest,
+    FacultyClearAssignedTeamsResponse,
     FacultyCreateRequest,
     FacultyDashboardOverview,
     FacultyDetailResponse,
@@ -60,7 +63,7 @@ from app.services.server_management_service import (
     get_portal_availability,
 )
 from app.services.team_service import get_student_team, serialize_team
-from app.services.validation import format_cgpa_display
+from app.services.validation import format_cgpa_display, resolve_team_academic_year
 
 
 def _invalidate_faculty_caches() -> None:
@@ -91,6 +94,10 @@ def _compute_faculty_counts_map(
 
 
 def _resolve_academic_year_label(student: Student | None, team: Team | None = None) -> str:
+    if team is not None:
+        team_year, is_known, _ = resolve_team_academic_year(team.team_number)
+        if is_known:
+            return "II Year" if team_year == "Second Year" else "III Year"
     if student is not None:
         if (student.year or "").strip() == "II Year" or (student.semester or "").strip() == "II-II":
             return "II Year"
@@ -266,6 +273,9 @@ def get_faculty_details(
             joinedload(FacultyTeamAllocation.team)
             .joinedload(Team.members)
             .joinedload(TeamMember.student),
+            joinedload(FacultyTeamAllocation.team)
+            .joinedload(Team.title_submissions)
+            .joinedload(ProjectTitleSubmission.reviewed_by_faculty),
         )
         .filter(FacultyTeamAllocation.faculty_id == fac.id)
     )
@@ -288,6 +298,9 @@ def get_faculty_details(
                 team_number=team.team_number,
                 team_size=team.team_size,
                 group_name=team.group_name,
+                academic_year=resolve_team_academic_year(team.team_number)[0],
+                is_known_academic_year=resolve_team_academic_year(team.team_number)[1],
+                academic_year_note=resolve_team_academic_year(team.team_number)[2],
                 leader_name=leader.student_name,
                 leader_registration_number=leader.registration_number,
                 is_locked=team.is_locked,
@@ -298,6 +311,10 @@ def get_faculty_details(
                 allocated_by=alloc.allocated_by,
                 allocated_at=alloc.allocated_at,
                 submitted_at=team.submitted_at,
+                project_title=__import__(
+                    "app.services.project_title_service",
+                    fromlist=["build_project_title_summary"],
+                ).build_project_title_summary(getattr(team, "title_submissions", None)),
                 members=[
                     TeamMemberResponse(
                         id=m.id,
@@ -2011,4 +2028,85 @@ def decide_faculty_team_approval(
         approved_at=locked_team.approved_at,
         rejected_at=locked_team.rejected_at,
         rejection_reason=locked_team.rejection_reason,
+    )
+
+
+def clear_faculty_assigned_teams(
+    db: Session,
+    faculty_account: FacultyAccount,
+    payload: FacultyClearAssignedTeamsRequest,
+) -> FacultyClearAssignedTeamsResponse:
+    """Scope A: Auditable unassignment of only the authenticated faculty member's assigned teams."""
+    if faculty_account.faculty_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your faculty account is not linked to a faculty supervisor record.",
+        )
+
+    if (payload.confirm_text or "").strip().upper() != "CLEAR MY TEAMS":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Type 'CLEAR MY TEAMS' to confirm clearing your assigned teams.",
+        )
+
+    allocs = (
+        db.query(FacultyTeamAllocation)
+        .options(joinedload(FacultyTeamAllocation.team))
+        .filter(FacultyTeamAllocation.faculty_id == faculty_account.faculty_id)
+        .all()
+    )
+    if not allocs:
+        return FacultyClearAssignedTeamsResponse(
+            ok=True,
+            cleared_count=0,
+            affected_team_numbers=[],
+            message="No assigned teams to clear.",
+        )
+
+    cleaned_reason = (payload.reason or "").strip() or "Faculty Clear All Assigned Teams"
+    affected_numbers: list[str] = []
+
+    try:
+        for alloc in allocs:
+            t_num = alloc.team.team_number if alloc.team else f"TEAM-{alloc.team_id}"
+            affected_numbers.append(t_num)
+            db.add(
+                AllocationHistory(
+                    team_id=alloc.team_id,
+                    team_number=t_num,
+                    previous_faculty_id=faculty_account.faculty_id,
+                    new_faculty_id=None,
+                    action="UNALLOCATE",
+                    reason=cleaned_reason,
+                    changed_by=faculty_account.username,
+                )
+            )
+            db.delete(alloc)
+
+        db.add(
+            FacultyAuditLog(
+                admin_id=None,
+                admin_username=faculty_account.username,
+                faculty_id=faculty_account.faculty_id,
+                action="UNALLOCATE",
+                details=(
+                    f"Faculty {faculty_account.username} cleared {len(affected_numbers)} assigned "
+                    f"team(s): {', '.join(affected_numbers)}. Reason: {cleaned_reason}"
+                ),
+            )
+        )
+        db.commit()
+        _invalidate_faculty_caches()
+    except Exception:
+        db.rollback()
+        raise
+
+    return FacultyClearAssignedTeamsResponse(
+        ok=True,
+        cleared_count=len(affected_numbers),
+        affected_team_numbers=affected_numbers,
+        message=(
+            f"Unassigned {len(affected_numbers)} team(s) from your portal while preserving "
+            "all student, team, and review history records."
+        ),
     )

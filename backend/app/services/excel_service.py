@@ -8,7 +8,16 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import Student, Team, TeamMember
+from app.models import (
+    Faculty,
+    FacultyVisit,
+    ProjectTitleSubmission,
+    Student,
+    Team,
+    TeamMember,
+    WeeklyActivity,
+)
+from app.services.validation import resolve_team_academic_year
 
 REPORT_FILENAMES = (
     "Registered_Students.xlsx",
@@ -346,6 +355,145 @@ def build_complete_team_details_excel_bytes(db: Session) -> bytes:
     return _to_xlsx_bytes(wb)
 
 
+def build_portal_activity_summary_excel_bytes(db: Session) -> bytes:
+    """Build a consolidated workbook for Project Titles, Weekly Activities, and Faculty Visits."""
+    wb = Workbook()
+
+    # Sheet 1: Project Titles
+    ws_titles = wb.active
+    ws_titles.title = "Project_Titles"
+    title_headers = [
+        "Team Number",
+        "Academic Year",
+        "Team Size",
+        "Team Approval",
+        "Project Title",
+        "Title Status",
+        "Submitted At (UTC)",
+    ]
+    _style_header_row(ws_titles, title_headers)
+    teams = db.query(Team).order_by(Team.team_number.asc()).all()
+    latest_titles_by_team: dict[int, ProjectTitleSubmission] = {}
+    for sub in (
+        db.query(ProjectTitleSubmission)
+        .order_by(ProjectTitleSubmission.version.asc(), ProjectTitleSubmission.id.asc())
+        .all()
+    ):
+        latest_titles_by_team[sub.team_id] = sub
+
+    for idx, t in enumerate(teams, start=2):
+        yr, _, _ = resolve_team_academic_year(t.team_number)
+        latest_sub = latest_titles_by_team.get(t.id)
+        row_vals = [
+            t.team_number,
+            yr,
+            t.team_size,
+            t.approval_status or "PENDING",
+            latest_sub.title if latest_sub else "—",
+            latest_sub.status if latest_sub else "NOT_SUBMITTED",
+            t.submitted_at.strftime("%Y-%m-%d %H:%M") if t.submitted_at else "—",
+        ]
+        fill = EVEN_ROW_FILL if idx % 2 == 0 else ODD_ROW_FILL
+        for col_idx, val in enumerate(row_vals, start=1):
+            c = ws_titles.cell(row=idx, column=col_idx, value=val)
+            c.fill = fill
+            c.font = MEMBER_FONT
+            c.border = CELL_BORDER
+            c.alignment = Alignment(horizontal="left" if col_idx == 5 else "center", vertical="center")
+    _finalize_sheet(ws_titles, len(title_headers), max(1, len(teams) + 1))
+
+    # Sheet 2: Weekly Activities
+    ws_acts = wb.create_sheet("Weekly_Activities")
+    act_headers = [
+        "Team Number",
+        "Academic Year",
+        "Week",
+        "Activity Title",
+        "Faculty Name",
+        "Current Status",
+        "Start Date",
+        "Due Date",
+        "Latest Work Summary",
+    ]
+    _style_header_row(ws_acts, act_headers)
+    activities = (
+        db.query(WeeklyActivity)
+        .options(
+            joinedload(WeeklyActivity.team),
+            joinedload(WeeklyActivity.faculty),
+            joinedload(WeeklyActivity.progress_entries),
+        )
+        .order_by(WeeklyActivity.due_date.asc(), WeeklyActivity.id.asc())
+        .all()
+    )
+    for idx, act in enumerate(activities, start=2):
+        team_num = act.team.team_number if act.team else "—"
+        yr, _, _ = resolve_team_academic_year(team_num)
+        latest = act.progress_entries[-1] if act.progress_entries else None
+        row_vals = [
+            team_num,
+            yr,
+            act.week_number,
+            act.title,
+            act.faculty.name if act.faculty else "—",
+            latest.status if latest else "NOT_STARTED",
+            act.start_date.isoformat() if act.start_date else "—",
+            act.due_date.isoformat() if act.due_date else "—",
+            (latest.work_summary or "—") if latest else "—",
+        ]
+        fill = EVEN_ROW_FILL if idx % 2 == 0 else ODD_ROW_FILL
+        for col_idx, val in enumerate(row_vals, start=1):
+            c = ws_acts.cell(row=idx, column=col_idx, value=val)
+            c.fill = fill
+            c.font = MEMBER_FONT
+            c.border = CELL_BORDER
+            c.alignment = Alignment(horizontal="left" if col_idx in (4, 9) else "center", vertical="center")
+    _finalize_sheet(ws_acts, len(act_headers), max(1, len(activities) + 1))
+
+    # Sheet 3: Faculty Visits
+    ws_visits = wb.create_sheet("Faculty_Visits")
+    visit_headers = [
+        "Team Number",
+        "Academic Year",
+        "Faculty Name",
+        "Uploaded At (UTC)",
+        "GPS Status",
+        "Device Latitude",
+        "Device Longitude",
+        "Remarks",
+    ]
+    _style_header_row(ws_visits, visit_headers)
+    visits = (
+        db.query(FacultyVisit)
+        .options(joinedload(FacultyVisit.team), joinedload(FacultyVisit.faculty))
+        .order_by(FacultyVisit.uploaded_at.desc())
+        .all()
+    )
+    for idx, v in enumerate(visits, start=2):
+        team_num = v.team.team_number if v.team else "—"
+        yr, _, _ = resolve_team_academic_year(team_num)
+        row_vals = [
+            team_num,
+            yr,
+            v.faculty.name if v.faculty else "—",
+            v.uploaded_at.strftime("%Y-%m-%d %H:%M") if v.uploaded_at else "—",
+            v.gps_status,
+            float(v.device_latitude) if v.device_latitude is not None else "—",
+            float(v.device_longitude) if v.device_longitude is not None else "—",
+            v.remarks or "—",
+        ]
+        fill = EVEN_ROW_FILL if idx % 2 == 0 else ODD_ROW_FILL
+        for col_idx, val in enumerate(row_vals, start=1):
+            c = ws_visits.cell(row=idx, column=col_idx, value=val)
+            c.fill = fill
+            c.font = MEMBER_FONT
+            c.border = CELL_BORDER
+            c.alignment = Alignment(horizontal="left" if col_idx == 8 else "center", vertical="center")
+    _finalize_sheet(ws_visits, len(visit_headers), max(1, len(visits) + 1))
+
+    return _to_xlsx_bytes(wb)
+
+
 REPORT_BUILDERS = {
     "Registered_Students.xlsx": build_registered_students_excel_bytes,
     "Not_Registered_Students.xlsx": build_not_registered_students_excel_bytes,
@@ -354,6 +502,7 @@ REPORT_BUILDERS = {
     "Four_Member_Teams.xlsx": lambda db: build_team_size_excel_bytes(db, 4),
     "Complete_Student_Database.xlsx": build_complete_student_database_excel_bytes,
     "Complete_Team_Details.xlsx": build_complete_team_details_excel_bytes,
+    "Portal_Activity_Summary.xlsx": build_portal_activity_summary_excel_bytes,
 }
 
 

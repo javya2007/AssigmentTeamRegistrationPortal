@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import {
   BookOpen,
   CheckCircle2,
@@ -23,6 +23,7 @@ import {
 import { useAuth } from '../../context/AuthContext'
 import { api } from '../../services/api'
 import AlertBanner from '../../components/AlertBanner'
+import AuthorizedImage from '../../components/AuthorizedImage'
 import ConfirmDialog from '../../components/ConfirmDialog'
 
 function PasswordChangeForm({ forced = false, onSuccess, onCancel }) {
@@ -173,7 +174,7 @@ function PasswordChangeForm({ forced = false, onSuccess, onCancel }) {
             disabled={submitting}
             className="btn-primary py-2.5 px-5 text-sm"
           >
-            {submitting ? 'Updating Password...' : 'Change Password'}
+            {submitting ? 'Updating Password...' : 'Save Password'}
           </button>
           {!forced && onCancel && (
             <button
@@ -193,7 +194,6 @@ function PasswordChangeForm({ forced = false, onSuccess, onCancel }) {
 export default function FacultyDashboardPage() {
   const { user } = useAuth()
   const location = useLocation()
-  const navigate = useNavigate()
   const [dashboard, setDashboard] = useState(null)
   const [myTeams, setMyTeams] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -202,9 +202,11 @@ export default function FacultyDashboardPage() {
 
   const activeSection = location.pathname.includes('/faculty/profile')
     ? 'profile'
-    : location.pathname.includes('/faculty/assigned-teams')
-    ? 'teams'
-    : 'dashboard'
+    : location.pathname.includes('/faculty/weekly-activities')
+    ? 'weekly'
+    : location.pathname.includes('/faculty/visits')
+    ? 'visits'
+    : 'teams'
 
   // Search, filter & evaluation state
   const [teamSearch, setTeamSearch] = useState('')
@@ -216,6 +218,38 @@ export default function FacultyDashboardPage() {
   const [rejectReason, setRejectReason] = useState('')
   const [rejectError, setRejectError] = useState('')
   const [decidingApproval, setDecidingApproval] = useState(false)
+  const [titleApproveTarget, setTitleApproveTarget] = useState(null)
+  const [titleRejectTarget, setTitleRejectTarget] = useState(null)
+  const [titleRejectReason, setTitleRejectReason] = useState('')
+  const [titleSuggestions, setTitleSuggestions] = useState('')
+  const [titleRejectError, setTitleRejectError] = useState('')
+  const [decidingTitle, setDecidingTitle] = useState(false)
+  const [clearAllOpen, setClearAllOpen] = useState(false)
+  const [clearConfirmText, setClearConfirmText] = useState('')
+  const [clearReason, setClearReason] = useState('')
+  const [clearError, setClearError] = useState('')
+  const [clearingAll, setClearingAll] = useState(false)
+  const [weeklyData, setWeeklyData] = useState(null)
+  const [academicYearFilter, setAcademicYearFilter] = useState('')
+  const [weeklyFormOpen, setWeeklyFormOpen] = useState(false)
+  const [editingActivityId, setEditingActivityId] = useState(null)
+  const [weeklyForm, setWeeklyForm] = useState({
+    team_id: '',
+    week_number: '1',
+    title: '',
+    description: '',
+    expected_work: '',
+    start_date: '',
+    due_date: '',
+  })
+  const [savingWeekly, setSavingWeekly] = useState(false)
+  const [visitsData, setVisitsData] = useState(null)
+  const [visitTeamId, setVisitTeamId] = useState('')
+  const [visitFile, setVisitFile] = useState(null)
+  const [visitRemarks, setVisitRemarks] = useState('')
+  const [visitGps, setVisitGps] = useState({ lat: null, lon: null, status: 'UNAVAILABLE' })
+  const [capturingGps, setCapturingGps] = useState(false)
+  const [uploadingVisit, setUploadingVisit] = useState(false)
   const [editingTeamId, setEditingTeamId] = useState(null)
   const [evalDraft, setEvalDraft] = useState({
     assignment_status: 'SUBMITTED',
@@ -234,12 +268,20 @@ export default function FacultyDashboardPage() {
     setLoading(true)
     setError('')
     try {
-      const [dashData, teamsData] = await Promise.all([
+      const [dashData, teamsData, weeklyRes, visitsRes] = await Promise.all([
         api.getFacultyPortalDashboard(),
         api.getFacultyMyTeams().catch(() => null),
+        api.getFacultyWeeklyActivities().catch(() => null),
+        api.getFacultyVisits().catch(() => null),
       ])
       setDashboard(dashData)
-      setMyTeams(Array.isArray(teamsData) ? teamsData : dashData?.allocated_teams || [])
+      const resolvedTeams = Array.isArray(teamsData) ? teamsData : dashData?.allocated_teams || []
+      setMyTeams(resolvedTeams)
+      if (!visitTeamId && resolvedTeams.length > 0) {
+        setVisitTeamId(String(resolvedTeams[0].team_id))
+      }
+      setWeeklyData(weeklyRes)
+      setVisitsData(visitsRes)
     } catch (err) {
       setError(err.message || 'Unable to load faculty dashboard.')
     } finally {
@@ -251,25 +293,52 @@ export default function FacultyDashboardPage() {
     loadDashboard()
   }, [loadDashboard])
 
+  useEffect(() => {
+    if (!user) return
+    let active = true
+    api.getFacultyVisits(academicYearFilter).then((res) => {
+      if (active && res) setVisitsData(res)
+    }).catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [user, academicYearFilter])
+
   const account = dashboard?.account
   const profile = dashboard?.faculty_profile
   const teams = myTeams ?? dashboard?.allocated_teams ?? []
   const evaluations = dashboard?.evaluations || {}
 
+  const yearCounts = useMemo(() => {
+    const counts = { all: teams.length, secondYear: 0, thirdYear: 0, unclassified: 0 }
+    for (const t of teams) {
+      const yr = t.academic_year || 'Unclassified'
+      if (yr === 'Second Year') counts.secondYear += 1
+      else if (yr === 'Third Year') counts.thirdYear += 1
+      else counts.unclassified += 1
+    }
+    return counts
+  }, [teams])
+
+  const yearFilteredTeams = useMemo(() => {
+    if (!academicYearFilter) return teams
+    return teams.filter((t) => (t.academic_year || 'Unclassified') === academicYearFilter)
+  }, [teams, academicYearFilter])
+
   const approvalCounts = useMemo(() => {
-    const counts = { total: teams.length, pending: 0, approved: 0, rejected: 0 }
-    for (const team of teams) {
+    const counts = { total: yearFilteredTeams.length, pending: 0, approved: 0, rejected: 0 }
+    for (const team of yearFilteredTeams) {
       const st = (team.approval_status || 'PENDING').toUpperCase()
       if (st === 'APPROVED') counts.approved += 1
       else if (st === 'REJECTED') counts.rejected += 1
       else counts.pending += 1
     }
     return counts
-  }, [teams])
+  }, [yearFilteredTeams])
 
   const filteredTeams = useMemo(() => {
     const q = teamSearch.trim().toLowerCase()
-    return teams.filter((team) => {
+    return yearFilteredTeams.filter((team) => {
       const teamApproval = (team.approval_status || 'PENDING').toUpperCase()
       if (approvalTab !== 'ALL' && teamApproval !== approvalTab) return false
       if (sizeFilter && String(team.team_size) !== sizeFilter) return false
@@ -286,7 +355,7 @@ export default function FacultyDashboardPage() {
           (m.registration_number || '').toLowerCase().includes(q)
       )
     })
-  }, [teams, evaluations, approvalTab, teamSearch, sizeFilter, statusFilter])
+  }, [yearFilteredTeams, evaluations, approvalTab, teamSearch, sizeFilter, statusFilter])
 
   if (loading && !dashboard) {
     return (
@@ -348,6 +417,178 @@ export default function FacultyDashboardPage() {
       setRejectError(err.message || 'Unable to reject team.')
     } finally {
       setDecidingApproval(false)
+    }
+  }
+
+  const handleConfirmApproveTitle = async () => {
+    if (!titleApproveTarget) return
+    setDecidingTitle(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await api.approveFacultyTeamTitle(titleApproveTarget.team_id)
+      setTitleApproveTarget(null)
+      setNotice(`Approved project title "${res.current_title}" for Team ${titleApproveTarget.team_number}.`)
+      await loadDashboard()
+    } catch (err) {
+      setError(err.message || 'Unable to approve project title.')
+      setTitleApproveTarget(null)
+    } finally {
+      setDecidingTitle(false)
+    }
+  }
+
+  const handleConfirmRejectTitle = async (e) => {
+    e.preventDefault()
+    if (!titleRejectTarget) return
+    const r = titleRejectReason.trim()
+    const s = titleSuggestions.trim()
+    if (r.length < 5 || s.length < 5) {
+      setTitleRejectError('Both rejection reason and faculty suggestions are required (min 5 characters each).')
+      return
+    }
+    setDecidingTitle(true)
+    setTitleRejectError('')
+    setError('')
+    setNotice('')
+    try {
+      await api.rejectFacultyTeamTitle(titleRejectTarget.team_id, r, s)
+      setTitleRejectTarget(null)
+      setTitleRejectReason('')
+      setTitleSuggestions('')
+      setNotice(`Project title rejected with suggestions for Team ${titleRejectTarget.team_number}.`)
+      await loadDashboard()
+    } catch (err) {
+      setTitleRejectError(err.message || 'Unable to reject project title.')
+    } finally {
+      setDecidingTitle(false)
+    }
+  }
+
+  const handleConfirmClearAllTeams = async (e) => {
+    e.preventDefault()
+    setClearError('')
+    setError('')
+    setNotice('')
+    if (clearConfirmText.trim().toUpperCase() !== 'CLEAR MY TEAMS') {
+      setClearError("Please type 'CLEAR MY TEAMS' to confirm.")
+      return
+    }
+    setClearingAll(true)
+    try {
+      const res = await api.clearFacultyAssignedTeams(
+        clearConfirmText.trim(),
+        clearReason.trim() || null
+      )
+      setClearAllOpen(false)
+      setClearConfirmText('')
+      setClearReason('')
+      setNotice(
+        `${res.message} Affected teams: ${(res.affected_team_numbers || []).join(', ') || 'None'}.`
+      )
+      await loadDashboard()
+    } catch (err) {
+      setClearError(err.message || 'Unable to clear assigned teams.')
+    } finally {
+      setClearingAll(false)
+    }
+  }
+
+  const handleSaveWeeklyActivity = async (e) => {
+    e.preventDefault()
+    setError('')
+    setNotice('')
+    setSavingWeekly(true)
+    try {
+      if (editingActivityId) {
+        await api.updateFacultyWeeklyActivity(editingActivityId, {
+          week_number: Number(weeklyForm.week_number),
+          title: weeklyForm.title.trim(),
+          description: weeklyForm.description.trim(),
+          expected_work: weeklyForm.expected_work.trim(),
+          start_date: weeklyForm.start_date,
+          due_date: weeklyForm.due_date,
+        })
+        setNotice('Weekly activity updated successfully.')
+      } else {
+        await api.createFacultyWeeklyActivity({
+          team_id: Number(weeklyForm.team_id),
+          week_number: Number(weeklyForm.week_number),
+          title: weeklyForm.title.trim(),
+          description: weeklyForm.description.trim(),
+          expected_work: weeklyForm.expected_work.trim(),
+          start_date: weeklyForm.start_date,
+          due_date: weeklyForm.due_date,
+        })
+        setNotice('Weekly activity created successfully.')
+      }
+      setWeeklyFormOpen(false)
+      setEditingActivityId(null)
+      await loadDashboard()
+    } catch (err) {
+      setError(err.message || 'Unable to save weekly activity.')
+    } finally {
+      setSavingWeekly(false)
+    }
+  }
+
+  const handleCaptureGps = () => {
+    if (!navigator.geolocation) {
+      setVisitGps({ lat: null, lon: null, status: 'UNAVAILABLE' })
+      return
+    }
+    setCapturingGps(true)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setVisitGps({
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          status: 'DEVICE_PROVIDED',
+        })
+        setCapturingGps(false)
+      },
+      (err) => {
+        setVisitGps({
+          lat: null,
+          lon: null,
+          status: err?.code === 1 ? 'DENIED' : 'UNAVAILABLE',
+        })
+        setCapturingGps(false)
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    )
+  }
+
+  const handleUploadVisit = async (e) => {
+    e.preventDefault()
+    setError('')
+    setNotice('')
+    if (!visitTeamId || !visitFile) {
+      setError('Select an assigned team and a JPEG, PNG, or WebP photograph.')
+      return
+    }
+    const formData = new FormData()
+    formData.append('team_id', visitTeamId)
+    formData.append('photo', visitFile)
+    formData.append('gps_status', visitGps.status)
+    if (visitGps.lat !== null && visitGps.lon !== null) {
+      formData.append('device_latitude', String(visitGps.lat))
+      formData.append('device_longitude', String(visitGps.lon))
+    }
+    if (visitRemarks.trim()) {
+      formData.append('remarks', visitRemarks.trim())
+    }
+    setUploadingVisit(true)
+    try {
+      const created = await api.uploadFacultyVisit(formData)
+      setVisitFile(null)
+      setVisitRemarks('')
+      setNotice(`Visit photograph recorded for Team ${created.team_number}.`)
+      await loadDashboard()
+    } catch (err) {
+      setError(err.message || 'Unable to upload visit photograph.')
+    } finally {
+      setUploadingVisit(false)
     }
   }
 
@@ -447,16 +688,6 @@ export default function FacultyDashboardPage() {
                 <ShieldCheck className="h-3.5 w-3.5" />
                 Role: {account?.role || 'faculty'}
               </span>
-              <button
-                type="button"
-                onClick={() =>
-                  navigate(activeSection === 'profile' ? '/faculty/assigned-teams' : '/faculty/profile')
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#00FFFF]/40 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-white/20 transition cursor-pointer"
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                Profile & Security
-              </button>
             </div>
           </div>
         </div>
@@ -501,45 +732,36 @@ export default function FacultyDashboardPage() {
         </div>
       </div>
 
-      {/* Faculty Portal Navigation Tabs */}
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => navigate('/faculty/dashboard')}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition cursor-pointer ${
-            activeSection === 'dashboard'
-              ? 'bg-[#010D47] text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          <GraduationCap className="h-4 w-4 text-[#00FFFF]" />
-          Dashboard
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate('/faculty/assigned-teams')}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition cursor-pointer ${
-            activeSection === 'teams'
-              ? 'bg-[#010D47] text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          <Users className="h-4 w-4 text-[#FF6600]" />
-          My Assigned Teams ({teams.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate('/faculty/profile')}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition cursor-pointer ${
-            activeSection === 'profile'
-              ? 'bg-[#010D47] text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          <User className="h-4 w-4 text-[#00FFFF]" />
-          Profile & Security
-        </button>
-      </div>
+      {activeSection !== 'profile' && (
+        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-extrabold uppercase tracking-wide text-[#010D47]">
+            Academic Year Filter
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {[
+              { key: '', label: `All Years (${yearCounts.all})` },
+              { key: 'Second Year', label: `Second Year · 25CSE (${yearCounts.secondYear})` },
+              { key: 'Third Year', label: `Third Year · 24CSE (${yearCounts.thirdYear})` },
+              ...(yearCounts.unclassified > 0
+                ? [{ key: 'Unclassified', label: `Unclassified (${yearCounts.unclassified})` }]
+                : []),
+            ].map((item) => (
+              <button
+                key={item.key || 'ALL'}
+                type="button"
+                onClick={() => setAcademicYearFilter(item.key)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  academicYearFilter === item.key
+                    ? 'bg-[#010D47] text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {activeSection === 'profile' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -616,19 +838,464 @@ export default function FacultyDashboardPage() {
         </div>
       )}
 
-      {/* My Assigned Teams Section (shown on Dashboard and My Assigned Teams views) */}
-      {(activeSection === 'teams' || activeSection === 'dashboard') && (
+      {/* Weekly Activities Section */}
+      {activeSection === 'weekly' && (() => {
+        const allActs = weeklyData?.activities || []
+        const visibleActs = academicYearFilter
+          ? allActs.filter((a) => (a.academic_year || 'Unclassified') === academicYearFilter)
+          : allActs
+        const wCompleted = visibleActs.filter((a) => a.current_status === 'COMPLETED').length
+        const wInProgress = visibleActs.filter((a) => a.current_status === 'IN_PROGRESS').length
+        const wNotStarted = visibleActs.filter((a) => a.current_status === 'NOT_STARTED').length
+        const wOverdue = visibleActs.filter((a) => a.is_overdue).length
+
+        return (
+          <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-extrabold text-[#010D47]">
+                  Weekly Activities &amp; Progress
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Assign weekly milestones to your teams and track Second Year &amp; Third Year completion.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={academicYearFilter}
+                  onChange={(e) => setAcademicYearFilter(e.target.value)}
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#010D47]"
+                >
+                  <option value="">All Years</option>
+                  <option value="Second Year">Second Year (25CSE)</option>
+                  <option value="Third Year">Third Year (24CSE)</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={teams.length === 0}
+                  onClick={() => {
+                    setEditingActivityId(null)
+                    setWeeklyForm({
+                      team_id: teams[0] ? String(teams[0].team_id) : '',
+                      week_number: '1',
+                      title: '',
+                      description: '',
+                      expected_work: '',
+                      start_date: new Date().toISOString().slice(0, 10),
+                      due_date: new Date().toISOString().slice(0, 10),
+                    })
+                    setWeeklyFormOpen((v) => !v)
+                  }}
+                  className="btn-primary py-2 px-4 text-xs"
+                >
+                  {weeklyFormOpen ? 'Close Form' : 'Create Weekly Activity'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              {[
+                { label: 'Total Assigned', val: visibleActs.length, tone: 'bg-[#F5F7FC] border-slate-200 text-[#010D47]' },
+                { label: 'Completed', val: wCompleted, tone: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+                { label: 'In Progress', val: wInProgress, tone: 'bg-blue-50 border-blue-200 text-blue-800' },
+                { label: 'Not Started', val: wNotStarted, tone: 'bg-amber-50 border-amber-200 text-amber-800' },
+                { label: 'Overdue', val: wOverdue, tone: 'bg-red-50 border-red-200 text-red-800' },
+              ].map((c) => (
+                <div key={c.label} className={`rounded-2xl border p-3.5 text-center ${c.tone}`}>
+                  <p className="text-[11px] font-bold uppercase opacity-80">{c.label}</p>
+                  <p className="mt-1 text-2xl font-black">{c.val}</p>
+                </div>
+              ))}
+            </div>
+
+            {weeklyFormOpen && (
+              <form
+                onSubmit={handleSaveWeeklyActivity}
+                className="rounded-2xl border border-slate-200 bg-slate-50 p-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+              >
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                    Assigned Team *
+                  </label>
+                  <select
+                    required
+                    disabled={Boolean(editingActivityId)}
+                    value={weeklyForm.team_id}
+                    onChange={(e) => setWeeklyForm((f) => ({ ...f, team_id: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs disabled:bg-slate-100"
+                  >
+                    {teams.map((t) => (
+                      <option key={t.team_id} value={String(t.team_id)}>
+                        {t.team_number} ({t.academic_year || 'Unclassified'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                    Week Number (1–52) *
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="52"
+                    required
+                    value={weeklyForm.week_number}
+                    onChange={(e) => setWeeklyForm((f) => ({ ...f, week_number: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                    Start Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={weeklyForm.start_date}
+                    onChange={(e) => setWeeklyForm((f) => ({ ...f, start_date: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                    Due Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={weeklyForm.due_date}
+                    onChange={(e) => setWeeklyForm((f) => ({ ...f, due_date: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                    Activity Title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={weeklyForm.title}
+                    onChange={(e) => setWeeklyForm((f) => ({ ...f, title: e.target.value }))}
+                    placeholder="e.g., Literature Survey & Architecture"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                    Expected Work *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={weeklyForm.expected_work}
+                    onChange={(e) => setWeeklyForm((f) => ({ ...f, expected_work: e.target.value }))}
+                    placeholder="e.g., Submit 10 IEEE paper summaries and system diagram"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                    Description *
+                  </label>
+                  <textarea
+                    rows={2}
+                    required
+                    value={weeklyForm.description}
+                    onChange={(e) => setWeeklyForm((f) => ({ ...f, description: e.target.value }))}
+                    placeholder="Detailed instructions for the team..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <button
+                    type="submit"
+                    disabled={savingWeekly}
+                    className="w-full btn-primary py-2 text-xs"
+                  >
+                    {savingWeekly ? 'Saving...' : editingActivityId ? 'Update Activity' : 'Save Activity'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {visibleActs.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-sm text-slate-500">
+                No weekly activities found. Click <strong>Create Weekly Activity</strong> to assign one.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {visibleActs.map((act) => (
+                  <div
+                    key={act.id}
+                    className="rounded-2xl border border-slate-200 bg-[#F5F7FC]/60 p-4 space-y-2 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-lg bg-[#010D47] px-2.5 py-0.5 font-mono font-bold text-[#00FFFF]">
+                          {act.team_number}
+                        </span>
+                        <span className="rounded-full bg-cyan-100 px-2.5 py-0.5 font-bold text-cyan-900">
+                          {act.academic_year}
+                        </span>
+                        <span className="rounded-full bg-orange-100 px-2.5 py-0.5 font-bold text-orange-800">
+                          Week {act.week_number}
+                        </span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 font-bold ${
+                            act.current_status === 'COMPLETED'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : act.current_status === 'IN_PROGRESS'
+                              ? 'bg-blue-100 text-blue-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {act.current_status.replace(/_/g, ' ')}
+                        </span>
+                        {act.is_overdue && (
+                          <span className="rounded-full bg-red-100 px-2.5 py-0.5 font-bold text-red-800">
+                            OVERDUE
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingActivityId(act.id)
+                          setWeeklyForm({
+                            team_id: String(act.team_id),
+                            week_number: String(act.week_number),
+                            title: act.title,
+                            description: act.description,
+                            expected_work: act.expected_work,
+                            start_date: act.start_date,
+                            due_date: act.due_date,
+                          })
+                          setWeeklyFormOpen(true)
+                        }}
+                        className="rounded-xl border border-slate-300 bg-white px-3 py-1 font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                    <p className="text-sm font-extrabold text-[#010D47]">{act.title}</p>
+                    <p className="text-slate-700">{act.description}</p>
+                    <p className="text-slate-600">
+                      <strong>Expected Work:</strong> {act.expected_work}
+                    </p>
+                    <p className="text-slate-500">
+                      Start: {act.start_date} • Due: {act.due_date}
+                      {act.work_summary ? ` • Latest Summary: "${act.work_summary}" (by ${act.submitted_by})` : ''}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })()}
+
+      {/* Visit Tracking & GPS Photo Upload Section */}
+      {activeSection === 'visits' && (() => {
+        const visitsList = visitsData?.visits || []
+        return (
+          <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
+            <div>
+              <h2 className="text-base sm:text-lg font-extrabold text-[#010D47]">
+                Recorded Faculty Visits &amp; GPS Photo Tracking
+              </h2>
+              <p className="text-xs text-slate-500">
+                Upload team visit photographs with optional device GPS coordinates. Server upload timestamps are recorded in UTC and displayed in local time; device GPS and EXIF metadata are unverified device-reported values.
+              </p>
+            </div>
+
+            {visitsData && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                {[
+                  { label: 'Assigned Teams', val: visitsData.total_assigned_teams, tone: 'bg-[#F5F7FC] border-slate-200 text-[#010D47]' },
+                  { label: 'Teams With Visits', val: visitsData.teams_with_visits, tone: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+                  { label: 'Teams Without Visits', val: visitsData.teams_without_visits, tone: 'bg-amber-50 border-amber-200 text-amber-800' },
+                  { label: 'Uploaded Visit Records', val: visitsData.total_visit_records, tone: 'bg-blue-50 border-blue-200 text-blue-800' },
+                  {
+                    label: 'Last Recorded Visit',
+                    val: visitsData.last_recorded_visit_at
+                      ? new Date(visitsData.last_recorded_visit_at).toLocaleDateString()
+                      : '—',
+                    tone: 'bg-slate-50 border-slate-200 text-slate-700',
+                  },
+                ].map((c) => (
+                  <div key={c.label} className={`rounded-2xl border p-3.5 text-center ${c.tone}`}>
+                    <p className="text-[11px] font-bold uppercase opacity-80">{c.label}</p>
+                    <p className="mt-1 text-xl font-black">{c.val}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleUploadVisit}
+              className="rounded-2xl border border-slate-200 bg-slate-50 p-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end"
+            >
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                  Assigned Team *
+                </label>
+                <select
+                  required
+                  value={visitTeamId}
+                  onChange={(e) => setVisitTeamId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  {(yearFilteredTeams.length > 0 ? yearFilteredTeams : teams).map((t) => (
+                    <option key={t.team_id} value={String(t.team_id)}>
+                      {t.team_number} ({t.academic_year || 'Unclassified'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                  Visit Photo (JPEG/PNG/WebP, max 5MB) *
+                </label>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  required
+                  onChange={(e) => setVisitFile(e.target.files?.[0] || null)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                  Device Location (Optional)
+                </label>
+                <button
+                  type="button"
+                  disabled={capturingGps}
+                  onClick={handleCaptureGps}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
+                >
+                  {capturingGps
+                    ? 'Requesting GPS...'
+                    : visitGps.lat !== null
+                    ? `GPS: ${visitGps.lat.toFixed(5)}, ${visitGps.lon.toFixed(5)}`
+                    : visitGps.status === 'DENIED'
+                    ? 'Permission Denied (GPS Unavailable)'
+                    : 'Capture Device GPS'}
+                </button>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                  Faculty Remarks (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={visitRemarks}
+                  onChange={(e) => setVisitRemarks(e.target.value)}
+                  placeholder="Observations or review notes"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
+              </div>
+              <div className="sm:col-span-2 lg:col-span-4 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={uploadingVisit || teams.length === 0}
+                  className="btn-primary py-2 px-5 text-xs"
+                >
+                  {uploadingVisit ? 'Uploading...' : 'Upload Visit Photograph'}
+                </button>
+              </div>
+            </form>
+
+            {visitsList.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-sm text-slate-500">
+                No visit photographs have been uploaded yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {visitsList.map((v) => (
+                  <div
+                    key={v.id}
+                    className="rounded-2xl border border-slate-200 bg-[#F5F7FC]/60 p-4 space-y-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="rounded-lg bg-[#010D47] px-2.5 py-0.5 font-mono font-bold text-[#00FFFF]">
+                        {v.team_number}
+                      </span>
+                      <span className="rounded-full bg-slate-200 px-2.5 py-0.5 font-bold text-slate-700">
+                        GPS: {v.gps_status}
+                      </span>
+                    </div>
+                    <AuthorizedImage
+                      path={api.getFacultyVisitPhotoPath(v.id)}
+                      alt={`Visit photo for ${v.team_number}`}
+                      className="h-48 w-full rounded-xl object-cover border border-slate-200 bg-white"
+                    />
+                    <div className="space-y-1 text-slate-700">
+                      <p>
+                        <strong>Server Upload Time:</strong>{' '}
+                        {new Date(v.uploaded_at).toLocaleString()}
+                      </p>
+                      {v.device_latitude !== null && v.device_longitude !== null && (
+                        <p>
+                          <strong>Device-Reported GPS:</strong>{' '}
+                          {v.device_latitude}, {v.device_longitude}
+                        </p>
+                      )}
+                      {v.exif_latitude !== null && v.exif_longitude !== null && (
+                        <p className="text-slate-500">
+                          <strong>EXIF GPS (Unverified):</strong> {v.exif_latitude}, {v.exif_longitude}
+                        </p>
+                      )}
+                      {v.exif_captured_at && (
+                        <p className="text-slate-500">
+                          <strong>EXIF Capture Time (Unverified):</strong> {v.exif_captured_at}
+                        </p>
+                      )}
+                      {v.remarks && (
+                        <p>
+                          <strong>Remarks:</strong> {v.remarks}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })()}
+
+      {/* My Assigned Teams Section */}
+      {activeSection === 'teams' && (
       <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base sm:text-lg font-extrabold text-[#010D47] flex items-center gap-2">
             <Users className="h-5 w-5 text-[#FF6600]" />
-            My Assigned Teams ({filteredTeams.length} of {teams.length})
+            My Assigned Teams ({filteredTeams.length} of {yearFilteredTeams.length})
           </h2>
-          {profile && (
-            <span className="text-xs font-semibold text-slate-500">
-              Capacity: {profile.allocated_teams} / {profile.max_teams} teams
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-3">
+            {profile && (
+              <span className="text-xs font-semibold text-slate-500">
+                Capacity: {profile.allocated_teams} / {profile.max_teams} teams
+              </span>
+            )}
+            {teams.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setClearConfirmText('')
+                  setClearReason('')
+                  setClearError('')
+                  setClearAllOpen(true)
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 transition cursor-pointer"
+              >
+                Clear All Teams
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Approval Summary Cards */}
@@ -760,7 +1427,18 @@ export default function FacultyDashboardPage() {
                     </span>
                     <span className="text-xs font-semibold text-slate-600">
                       {team.group_name}
-                      {team.members?.[0]?.year ? ` • ${team.members[0].year}` : ''}
+                    </span>
+                    <span
+                      title={team.academic_year_note || ''}
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        team.is_known_academic_year === false
+                          ? 'bg-slate-200 text-slate-700'
+                          : team.academic_year === 'Second Year'
+                          ? 'bg-cyan-100 text-cyan-800'
+                          : 'bg-indigo-100 text-indigo-800'
+                      }`}
+                    >
+                      {team.academic_year || 'Unclassified'}
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
@@ -844,6 +1522,66 @@ export default function FacultyDashboardPage() {
                     <strong>Rejection Reason:</strong> {team.rejection_reason}
                   </div>
                 )}
+
+                {/* Project Title Submission & Review Row */}
+                {(() => {
+                  const pt = team.project_title || { status: 'NOT_SUBMITTED', history: [] }
+                  const ptStatus = pt.status || 'NOT_SUBMITTED'
+                  const canReviewTitle = ptStatus === 'PENDING_REVIEW' || ptStatus === 'RESUBMITTED'
+                  return (
+                    <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-[#010D47]">Project Title:</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              ptStatus === 'APPROVED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : ptStatus === 'REJECTED'
+                                ? 'bg-red-100 text-red-800'
+                                : canReviewTitle
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {ptStatus.replace(/_/g, ' ')}
+                          </span>
+                          {pt.version > 0 && (
+                            <span className="text-[11px] text-slate-500">v{pt.version}</span>
+                          )}
+                        </div>
+                        {pt.current_title ? (
+                          <p className="font-semibold text-slate-800">{pt.current_title}</p>
+                        ) : (
+                          <p className="text-slate-500">Not submitted yet.</p>
+                        )}
+                      </div>
+                      {canReviewTitle && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setTitleApproveTarget(team)}
+                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                          >
+                            Approve Title
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTitleRejectTarget(team)
+                              setTitleRejectReason('')
+                              setTitleSuggestions('')
+                              setTitleRejectError('')
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-red-700 cursor-pointer"
+                          >
+                            Reject Title
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
 
                 {/* Assignment Submission & Evaluation Summary */}
                 {(ev?.project_title || ev?.submission_url || ev?.evaluation_marks !== undefined && ev?.evaluation_marks !== null || ev?.evaluation_remarks) && (
@@ -1125,6 +1863,161 @@ export default function FacultyDashboardPage() {
                 className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
               >
                 {decidingApproval ? 'Rejecting...' : 'Confirm Reject Team'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(titleApproveTarget)}
+        title="Approve Project Title?"
+        message={
+          titleApproveTarget
+            ? `Approve project title "${titleApproveTarget.project_title?.current_title}" for Team ${titleApproveTarget.team_number}?`
+            : ''
+        }
+        confirmText="Approve Title"
+        loading={decidingTitle}
+        onConfirm={handleConfirmApproveTitle}
+        onCancel={() => {
+          if (!decidingTitle) setTitleApproveTarget(null)
+        }}
+      />
+
+      {titleRejectTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmRejectTitle}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div>
+              <h3 className="text-lg font-extrabold text-[#010D47]">
+                Reject Project Title — {titleRejectTarget.team_number}
+              </h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Explain why &ldquo;{titleRejectTarget.project_title?.current_title}&rdquo; is rejected and provide suggestions so the team leader can revise and resubmit.
+              </p>
+            </div>
+
+            {titleRejectError && <AlertBanner type="error">{titleRejectError}</AlertBanner>}
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wide text-[#010D47] mb-1">
+                Reason for Rejection *
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={titleRejectReason}
+                onChange={(e) => setTitleRejectReason(e.target.value)}
+                placeholder="Explain why the title needs revision..."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#010D47]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wide text-[#010D47] mb-1">
+                Faculty Suggestions *
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={titleSuggestions}
+                onChange={(e) => setTitleSuggestions(e.target.value)}
+                placeholder="Provide actionable suggestions for improvement..."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#010D47]"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={decidingTitle}
+                onClick={() => setTitleRejectTarget(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={decidingTitle}
+                className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+              >
+                {decidingTitle ? 'Rejecting...' : 'Confirm Reject Title'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {clearAllOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmClearAllTeams}
+            className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div>
+              <h3 className="text-lg font-extrabold text-red-700">
+                Clear All Assigned Teams
+              </h3>
+              <p className="mt-1 text-xs text-slate-600">
+                <strong>Scope:</strong> This will unassign all <strong>{teams.length}</strong> team(s) currently assigned to you ({account?.username || user?.identifier}) and record an audit log. Student records, team registrations, and approval/title review history are preserved. Other faculty members&apos; teams are unaffected.
+              </p>
+            </div>
+
+            {clearError && <AlertBanner type="error">{clearError}</AlertBanner>}
+
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                Reason (Optional)
+              </label>
+              <input
+                type="text"
+                value={clearReason}
+                onChange={(e) => setClearReason(e.target.value)}
+                placeholder="e.g., End of semester reassignment"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-[#010D47]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                Type <code>CLEAR MY TEAMS</code> to confirm *
+              </label>
+              <input
+                type="text"
+                required
+                value={clearConfirmText}
+                onChange={(e) => setClearConfirmText(e.target.value)}
+                placeholder="CLEAR MY TEAMS"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-[#010D47]"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={clearingAll}
+                onClick={() => setClearAllOpen(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={clearingAll || clearConfirmText.trim().toUpperCase() !== 'CLEAR MY TEAMS'}
+                className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+              >
+                {clearingAll ? 'Clearing...' : 'Confirm Clear All Teams'}
               </button>
             </div>
           </form>

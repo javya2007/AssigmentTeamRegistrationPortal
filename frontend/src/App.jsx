@@ -81,9 +81,11 @@ export default function App() {
                 </FacultyRoute>
               }
             >
-              <Route path="/faculty" element={<Navigate to="/faculty/dashboard" replace />} />
-              <Route path="/faculty/dashboard" element={<FacultyDashboardPage />} />
+              <Route path="/faculty" element={<Navigate to="/faculty/assigned-teams" replace />} />
+              <Route path="/faculty/dashboard" element={<Navigate to="/faculty/assigned-teams" replace />} />
               <Route path="/faculty/assigned-teams" element={<FacultyDashboardPage />} />
+              <Route path="/faculty/weekly-activities" element={<FacultyDashboardPage />} />
+              <Route path="/faculty/visits" element={<FacultyDashboardPage />} />
               <Route path="/faculty/profile" element={<FacultyDashboardPage />} />
             </Route>
 

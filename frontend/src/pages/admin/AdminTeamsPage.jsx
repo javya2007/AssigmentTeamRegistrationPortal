@@ -15,6 +15,7 @@ export default function AdminTeamsPage() {
 
   const [sizeFilter, setSizeFilter] = useState('')
   const [sectionFilter, setSectionFilter] = useState('')
+  const [academicYearFilter, setAcademicYearFilter] = useState('')
   const [approvalFilter, setApprovalFilter] = useState('')
   const [approvalSummary, setApprovalSummary] = useState(null)
   const [search, setSearch] = useState('')
@@ -44,6 +45,7 @@ export default function AdminTeamsPage() {
         api.getAdminTeams({
           team_size: sizeFilter,
           section: sectionFilter,
+          academic_year: academicYearFilter,
           search: debouncedSearch.trim(),
           page,
           page_size: 20,
@@ -72,7 +74,7 @@ export default function AdminTeamsPage() {
     } finally {
       setLoading(false)
     }
-  }, [sizeFilter, sectionFilter, debouncedSearch, page])
+  }, [sizeFilter, sectionFilter, academicYearFilter, debouncedSearch, page])
 
   useEffect(() => {
     fetchTeams()
@@ -159,7 +161,7 @@ export default function AdminTeamsPage() {
         </div>
       )}
 
-      <div className="portal-card grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="portal-card grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
         <div className="relative lg:col-span-2">
           <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-3" />
           <input
@@ -202,6 +204,20 @@ export default function AdminTeamsPage() {
         </select>
 
         <select
+          value={academicYearFilter}
+          onChange={(e) => {
+            setAcademicYearFilter(e.target.value)
+            setPage(1)
+          }}
+          className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+        >
+          <option value="">All Academic Years</option>
+          <option value="Second Year">Second Year (25CSE)</option>
+          <option value="Third Year">Third Year (24CSE)</option>
+          <option value="Unclassified">Unclassified</option>
+        </select>
+
+        <select
           value={approvalFilter}
           onChange={(e) => setApprovalFilter(e.target.value)}
           className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
@@ -237,6 +253,9 @@ export default function AdminTeamsPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-base font-extrabold text-[#010D47]">
                         {team.team_number}
+                      </span>
+                      <span className="rounded-full bg-cyan-100 px-2 py-0.5 text-[10px] font-bold text-cyan-900">
+                        {team.academic_year || 'Unclassified'}
                       </span>
                       <span className="text-xs font-semibold text-slate-500">
                         • {team.team_size} Members
@@ -348,6 +367,11 @@ export default function AdminTeamsPage() {
                     <tr key={team.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3 font-mono text-sm font-extrabold text-[#010D47]">
                         <div>{team.team_number}</div>
+                        <div className="mt-0.5">
+                          <span className="inline-block rounded-full bg-cyan-100 px-2 py-0.5 font-sans text-[10px] font-bold text-cyan-900">
+                            {team.academic_year || 'Unclassified'}
+                          </span>
+                        </div>
                         {team.allocated_faculty_name ? (
                           <div className="font-sans text-[11px] font-semibold text-emerald-700">
                             <div>Mentor: {team.allocated_faculty_name}</div>
