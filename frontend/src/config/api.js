@@ -1,3 +1,5 @@
+const PRODUCTION_API_ORIGIN = 'https://backend-production-0ef31052.up.railway.app'
+
 function isLocalHostname(url) {
   return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(url)
 }
@@ -16,11 +18,10 @@ const rawConfiguredUrl =
   import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || ''
 const normalizedConfigured = normalizeBaseUrl(rawConfiguredUrl)
 
-// In single-service Railway deployment (and Vite dev proxy), use relative '/api/...' URLs.
-// Never allow a localhost API base URL to ship in a production bundle.
+// Never allow a localhost API base URL to ship in a production bundle
 const resolvedBaseUrl =
   import.meta.env.PROD && (!normalizedConfigured || isLocalHostname(normalizedConfigured))
-    ? ''
+    ? PRODUCTION_API_ORIGIN
     : normalizedConfigured
 
 export const API_BASE_URL = resolvedBaseUrl
