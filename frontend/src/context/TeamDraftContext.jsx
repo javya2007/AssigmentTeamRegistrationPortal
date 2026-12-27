@@ -16,6 +16,7 @@ export function TeamDraftProvider({ children }) {
   const [rulesAccepted, setRulesAccepted] = useState(false)
   const [termsState, setTermsState] = useState(EMPTY_TERMS_STATE)
   const [teamSize, setTeamSizeState] = useState(2)
+  const [teamNumber, setTeamNumber] = useState('')
   const [members, setMembers] = useState([emptyMemberDraft(), emptyMemberDraft()])
   const [leaderProfile, setLeaderProfile] = useState(null)
   const [submittedTeam, setSubmittedTeam] = useState(null)
@@ -153,6 +154,7 @@ export function TeamDraftProvider({ children }) {
     setRulesAccepted(false)
     setTermsState(EMPTY_TERMS_STATE)
     setTeamSizeState(2)
+    setTeamNumber('')
     setMembers([emptyMemberDraft(), emptyMemberDraft()])
   }, [storageKey])
 
@@ -167,6 +169,8 @@ export function TeamDraftProvider({ children }) {
         setTermsAccepted,
         teamSize,
         setTeamSize,
+        teamNumber,
+        setTeamNumber,
         members,
         setMembers,
         updateMember,

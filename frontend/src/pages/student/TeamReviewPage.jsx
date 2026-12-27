@@ -29,6 +29,8 @@ export default function TeamReviewPage() {
   const { refreshSession } = useAuth()
   const {
     teamSize,
+    teamNumber,
+    setTeamNumber,
     members,
     termsAccepted,
     acceptedTeamSize,
@@ -65,7 +67,9 @@ export default function TeamReviewPage() {
     setSubmitting(true)
     setSubmitError('')
     try {
+      const cleanedTeamNumber = (teamNumber || '').trim().toUpperCase()
       const payload = {
+        ...(cleanedTeamNumber ? { team_number: cleanedTeamNumber } : {}),
         team_size: teamSize,
         terms_accepted: true,
         terms_version: TERMS_VERSION,
@@ -237,6 +241,25 @@ export default function TeamReviewPage() {
                 </div>
               ))}
             </div>
+          </div>
+
+          {/* Optional Team ID (preserved exactly as entered, e.g. 24CSE001 or 25CSE001) */}
+          <div className="mt-6 rounded-2xl border border-slate-200 bg-[#F5F7FC] p-4">
+            <label
+              htmlFor="team-id-input"
+              className="block text-xs font-bold uppercase tracking-wide text-[#010D47] mb-1"
+            >
+              Team ID (Optional)
+            </label>
+            <input
+              id="team-id-input"
+              type="text"
+              maxLength={20}
+              value={teamNumber || ''}
+              onChange={(e) => setTeamNumber(e.target.value.toUpperCase())}
+              placeholder="Leave blank to auto-assign, or enter e.g. 24CSE001 / 25CSE001"
+              className="w-full max-w-sm rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none"
+            />
           </div>
 
           {/* Accepted Dynamic Terms & Conditions Summary */}
