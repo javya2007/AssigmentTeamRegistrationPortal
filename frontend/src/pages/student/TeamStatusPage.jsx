@@ -2,31 +2,53 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ArrowRight, Crown, ExternalLink, Lock, ShieldCheck } from 'lucide-react'
 import { api } from '../../services/api'
+import { useAuth } from '../../context/AuthContext'
 import { formatCgpaDisplay } from '../../services/validation'
 import { TeamDetailsSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
 
 export default function TeamStatusPage() {
+  const { user } = useAuth()
   const location = useLocation()
   const [team, setTeam] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [notRegistered, setNotRegistered] = useState(false)
   const [error, setError] = useState('')
   const showRegistrationSuccess = Boolean(location.state?.registrationSuccess)
 
   useEffect(() => {
     api
       .getMyTeam()
-      .then(setTeam)
-      .catch((err) => setError(err.message || 'Unable to load team status.'))
+      .then((data) => {
+        setTeam(data)
+        setNotRegistered(false)
+      })
+      .catch((err) => {
+        if (err?.status === 404) {
+          setNotRegistered(true)
+        } else {
+          setError(err.message || 'Unable to load team status.')
+        }
+      })
       .finally(() => setLoading(false))
   }, [])
 
   if (loading) return <TeamDetailsSkeleton />
 
+  if (notRegistered) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-10">
+        <AlertBanner type="info" title="No Team Registered">
+          You are not currently registered in a team.
+        </AlertBanner>
+      </div>
+    )
+  }
+
   if (error) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-10">
-        <AlertBanner type="info" title="No Team Submitted Yet">
+        <AlertBanner type="error" title="Unable to Load Team">
           {error}
         </AlertBanner>
       </div>
@@ -90,6 +112,11 @@ export default function TeamStatusPage() {
                     <span className="text-sm font-bold text-[#010D47] truncate">
                       {m.student_name}
                     </span>
+                    {user?.identifier === m.registration_number && (
+                      <span className="rounded-full bg-[#FF6600] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                        YOU
+                      </span>
+                    )}
                   </div>
                   {(m.is_leader || m.member_order === 1) && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#010D47] border border-[#00FFFF]/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#00FFFF]">
@@ -165,6 +192,11 @@ export default function TeamStatusPage() {
                     <td className="px-4 py-3 font-semibold text-[#010D47]">
                       <div className="flex flex-wrap items-center gap-2">
                         <span>{m.student_name}</span>
+                        {user?.identifier === m.registration_number && (
+                          <span className="rounded-full bg-[#FF6600] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                            YOU
+                          </span>
+                        )}
                         {(m.is_leader || m.member_order === 1) && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#010D47] border border-[#00FFFF]/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#00FFFF]">
                             <Crown className="h-3 w-3 text-[#FF6600]" />

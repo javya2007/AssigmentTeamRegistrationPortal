@@ -35,6 +35,14 @@ def _validate_database_before_start() -> None:
 
 
 def _run_migrations_with_retry() -> None:
+    transient_markers = (
+        "could not connect",
+        "connection refused",
+        "timeout expired",
+        "name or service not known",
+        "temporary failure in name resolution",
+    )
+    result = None
     for attempt in range(1, MIGRATION_MAX_ATTEMPTS + 1):
         print(
             f"Applying Alembic database migrations (attempt {attempt}/{MIGRATION_MAX_ATTEMPTS})...",
@@ -42,20 +50,38 @@ def _run_migrations_with_retry() -> None:
         )
         result = subprocess.run(
             [sys.executable, "-m", "alembic", "upgrade", "head"],
+            capture_output=True,
+            text=True,
             check=False,
         )
+        if result.stdout:
+            print(result.stdout, end="", flush=True)
+        if result.stderr:
+            print(result.stderr, end="", file=sys.stderr, flush=True)
         if result.returncode == 0:
             print("Alembic migrations applied successfully.", flush=True)
             return
-        if attempt < MIGRATION_MAX_ATTEMPTS:
+
+        combined = f"{result.stdout or ''}\n{result.stderr or ''}".lower()
+        is_transient = any(marker in combined for marker in transient_markers)
+        if is_transient and attempt < MIGRATION_MAX_ATTEMPTS:
             print(
-                f"Migration attempt {attempt} failed (exit={result.returncode}); "
+                f"Transient database connection error during migration (exit={result.returncode}); "
                 f"retrying in {MIGRATION_RETRY_DELAY_SECONDS}s...",
                 flush=True,
             )
             time.sleep(MIGRATION_RETRY_DELAY_SECONDS)
+            continue
 
-    raise SystemExit(result.returncode)
+        print(
+            f"[MIGRATION ERROR] Alembic upgrade head failed (exit={result.returncode}). "
+            "Stopping startup to protect database integrity.",
+            file=sys.stderr,
+            flush=True,
+        )
+        raise SystemExit(result.returncode)
+
+    raise SystemExit(result.returncode if result else 1)
 
 
 def main() -> None:
