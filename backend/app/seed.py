@@ -57,11 +57,29 @@ def ensure_seed_data(db: Session) -> None:
 
     test_fac_email = (settings.TEST_FACULTY_EMAIL or "").strip().lower()
     if test_fac_email and is_valid_email(test_fac_email) and test_fac_email.endswith("@rgmcet.edu.in"):
+        from app.models import Faculty
+
         existing_test_faculty = (
             db.query(FacultyAccount)
             .filter(func.lower(FacultyAccount.username) == test_fac_email)
             .first()
         )
+        matched_faculty_id = None
+        test_name = (settings.TEST_FACULTY_NAME or "Faculty Test User").strip()
+        fac_match = (
+            db.query(Faculty)
+            .filter(func.lower(Faculty.name) == test_name.lower())
+            .first()
+        )
+        if fac_match is not None:
+            owner = (
+                db.query(FacultyAccount)
+                .filter(FacultyAccount.faculty_id == fac_match.id)
+                .first()
+            )
+            if owner is None:
+                matched_faculty_id = fac_match.id
+
         if existing_test_faculty is None:
             test_pw = (
                 settings.TEST_FACULTY_PASSWORD.strip()
@@ -69,8 +87,8 @@ def ensure_seed_data(db: Session) -> None:
             )
             db.add(
                 FacultyAccount(
-                    faculty_id=None,
-                    faculty_name=(settings.TEST_FACULTY_NAME or "Faculty Test User").strip(),
+                    faculty_id=matched_faculty_id,
+                    faculty_name=fac_match.name if matched_faculty_id and fac_match else test_name,
                     username=test_fac_email,
                     password_hash=hash_secret(test_pw),
                     role="faculty",
@@ -78,6 +96,10 @@ def ensure_seed_data(db: Session) -> None:
                     must_change_password=True,
                 )
             )
+        elif existing_test_faculty.faculty_id is None and matched_faculty_id is not None:
+            existing_test_faculty.faculty_id = matched_faculty_id
+            if fac_match is not None:
+                existing_test_faculty.faculty_name = fac_match.name
 
     db.commit()
 

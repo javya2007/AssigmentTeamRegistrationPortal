@@ -322,8 +322,14 @@ export default function FacultyDashboardPage() {
     loadDashboard()
   }, [loadDashboard])
 
+  useEffect(() => {
+    if (user && location.pathname === '/faculty/assigned-teams') {
+      loadDashboard({ silent: true })
+    }
+  }, [user, location.pathname, loadDashboard])
+
   useAutoRefresh(() => loadDashboard({ silent: true }), {
-    intervalMs: 60000,
+    intervalMs: 10000,
     enabled: Boolean(user),
   })
 
@@ -742,6 +748,11 @@ export default function FacultyDashboardPage() {
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
       {notice && <AlertBanner type="success">{notice}</AlertBanner>}
       {error && <AlertBanner type="error">{error}</AlertBanner>}
+      {dashboard && !profile && (
+        <AlertBanner type="warning">
+          Your faculty login account ({account?.username}) is not yet linked to a faculty profile in the directory. Contact the administrator to link your account so assigned teams appear here.
+        </AlertBanner>
+      )}
 
       {/* Faculty Profile Header */}
       <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">

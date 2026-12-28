@@ -145,7 +145,7 @@ export default function AdminReportsPage() {
         .getAdminStats()
         .then((data) => setStats(data))
         .catch(() => {}),
-    { intervalMs: 60000 }
+    { intervalMs: 10000 }
   )
 
   const handleDownloadSingle = async (filename) => {

@@ -117,9 +117,9 @@ export default function AdminFacultyDetailsPage() {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             {[
               { label: 'Total Teams', val: faculty.total_teams },
-              { label: '2P Teams', val: faculty.two_p_teams },
-              { label: '3P Teams', val: faculty.three_p_teams },
-              { label: '4P Teams', val: faculty.four_p_teams },
+              { label: '10 Teams', val: faculty.two_p_teams },
+              { label: '11 Teams', val: faculty.three_p_teams },
+              { label: '12 Teams', val: faculty.four_p_teams },
               { label: 'Total Students', val: faculty.total_students },
             ].map((kpi) => (
               <div key={kpi.label} className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-3.5 text-center">
@@ -175,9 +175,9 @@ export default function AdminFacultyDetailsPage() {
               <div className="flex gap-1.5">
                 {[
                   { key: '', label: 'All' },
-                  { key: '2', label: '2P Teams' },
-                  { key: '3', label: '3P Teams' },
-                  { key: '4', label: '4P Teams' },
+                  { key: '2', label: '10 Teams' },
+                  { key: '3', label: '11 Teams' },
+                  { key: '4', label: '12 Teams' },
                 ].map((opt) => (
                   <button
                     key={opt.key || 'all'}

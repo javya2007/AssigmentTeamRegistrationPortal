@@ -153,7 +153,7 @@ export default function AdminDashboardPage() {
     loadStats()
   }, [loadStats])
 
-  useAutoRefresh(() => loadStats({ silent: true }), { intervalMs: 60000 })
+  useAutoRefresh(() => loadStats({ silent: true }), { intervalMs: 10000 })
 
   const handleRetryFailedEmails = async () => {
     setRetryingEmails(true)
@@ -599,7 +599,7 @@ export default function AdminDashboardPage() {
                 Faculty Management &amp; Team Allocation
               </h2>
               <p className="text-xs text-slate-500">
-                Live faculty workload, 2P/3P/4P team allocation counts, and unallocated teams.
+                Live faculty workload, 10/11/12 team allocation counts, and unallocated teams.
               </p>
             </div>
           </div>
@@ -1164,9 +1164,9 @@ export default function AdminDashboardPage() {
             { label: 'Active Faculty', val: stats.active_faculty ?? facultyOverview?.active_faculty ?? 0 },
             { label: 'Total Allocated Teams', val: stats.total_allocated_teams ?? facultyOverview?.total_allocated_teams ?? 0 },
             { label: 'Unallocated Teams', val: stats.unallocated_teams ?? facultyOverview?.unallocated_teams ?? 0 },
-            { label: 'Total 2P Teams', val: stats.two_member_teams ?? 0 },
-            { label: 'Total 3P Teams', val: stats.three_member_teams ?? 0 },
-            { label: 'Total 4P Teams', val: stats.four_member_teams ?? 0 },
+            { label: 'Total 10 Teams', val: stats.two_member_teams ?? 0 },
+            { label: 'Total 11 Teams', val: stats.three_member_teams ?? 0 },
+            { label: 'Total 12 Teams', val: stats.four_member_teams ?? 0 },
             { label: 'Students Under Faculty', val: stats.total_students_under_faculty ?? facultyOverview?.total_students_under_faculty ?? 0 },
           ].map((item) => (
             <div key={item.label} className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-3.5">
@@ -1217,19 +1217,19 @@ export default function AdminDashboardPage() {
               )}
             </div>
 
-            {/* 2P/3P/4P Distribution & Faculty Without Assigned Teams */}
+            {/* 10/11/12 Distribution & Faculty Without Assigned Teams */}
             <div className="rounded-2xl border border-slate-200 p-4 space-y-3">
               <h3 className="text-sm font-bold text-[#010D47]">
-                2P vs 3P vs 4P Team Distribution ({facultyOverview.faculty_without_teams.length} Faculty Without Teams)
+                10 vs 11 vs 12 Team Distribution ({facultyOverview.faculty_without_teams.length} Faculty Without Teams)
               </h3>
               {(() => {
                 const denom = Math.max(1, stats.total_teams || 0)
                 return (
                   <div className="space-y-2.5">
                     {[
-                      { label: '2P Teams', val: stats.two_member_teams, bar: 'bg-[#010D47]' },
-                      { label: '3P Teams', val: stats.three_member_teams, bar: 'bg-[#FF6600]' },
-                      { label: '4P Teams', val: stats.four_member_teams, bar: 'bg-emerald-600' },
+                      { label: '10 Teams', val: stats.two_member_teams, bar: 'bg-[#010D47]' },
+                      { label: '11 Teams', val: stats.three_member_teams, bar: 'bg-[#FF6600]' },
+                      { label: '12 Teams', val: stats.four_member_teams, bar: 'bg-emerald-600' },
                     ].map((d) => (
                       <div key={d.label} className="space-y-1">
                         <div className="flex justify-between text-xs font-semibold">
@@ -1262,7 +1262,7 @@ export default function AdminDashboardPage() {
             Faculty Management →
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Manage faculty master list, assign 2P/3P/4P teams, and export PDF/Excel reports.
+            Manage faculty master list, assign 10/11/12 teams, and export PDF/Excel reports.
           </p>
         </Link>
         <Link

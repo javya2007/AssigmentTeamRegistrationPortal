@@ -636,8 +636,8 @@ def update_faculty_team_counts(
             action="UPDATE",
             details=(
                 f"Updated team counts for {fac.faculty_code} ({fac.name}): "
-                f"2P={fac.two_p_teams_count}, 3P={fac.three_p_teams_count}, "
-                f"4P={fac.four_p_teams_count}, Teams={total_teams}, Students={total_students}."
+                f"10={fac.two_p_teams_count}, 11={fac.three_p_teams_count}, "
+                f"12={fac.four_p_teams_count}, Teams={total_teams}, Students={total_students}."
             ),
         )
     )
@@ -649,7 +649,7 @@ def update_faculty_team_counts(
 
 
 def reset_all_faculty_team_counts(db: Session, admin: Admin) -> dict:
-    """Clear manual 2P/3P/4P team count overrides so all faculty counts revert to live allocated teams."""
+    """Clear manual 10/11/12 team count overrides so all faculty counts revert to live allocated teams."""
     updated = db.query(Faculty).update(
         {
             Faculty.two_p_teams_count: None,
@@ -664,7 +664,7 @@ def reset_all_faculty_team_counts(db: Session, admin: Admin) -> dict:
             admin_username=admin.username,
             faculty_id=None,
             action="UPDATE",
-            details=f"Reset manual 2P/3P/4P team counts across {int(updated or 0)} faculty record(s).",
+            details=f"Reset manual 10/11/12 team counts across {int(updated or 0)} faculty record(s).",
         )
     )
     db.commit()
@@ -810,6 +810,12 @@ def assign_team_to_faculty(
             allocated_by=admin.username,
         )
         db.add(alloc)
+        team.approval_status = "PENDING"
+        team.approved_by = None
+        team.approved_at = None
+        team.rejected_by = None
+        team.rejected_at = None
+        team.rejection_reason = None
         db.add(
             AllocationHistory(
                 team_id=team.id,
@@ -906,6 +912,25 @@ def reassign_team_to_faculty(
             alloc.faculty_id = new_fac.id
             alloc.allocated_by = admin.username
             action = "REASSIGN"
+            team.allocation_version = int(getattr(team, "allocation_version", 1) or 1) + 1
+            active_hist = (
+                db.query(FacultySelectionHistory)
+                .filter(
+                    FacultySelectionHistory.team_id == team.id,
+                    FacultySelectionHistory.is_active.is_(True),
+                )
+                .all()
+            )
+            for h in active_hist:
+                h.is_active = False
+
+        # New or reassigned faculty must review the team again.
+        team.approval_status = "PENDING"
+        team.approved_by = None
+        team.approved_at = None
+        team.rejected_by = None
+        team.rejected_at = None
+        team.rejection_reason = None
 
         db.add(
             AllocationHistory(
@@ -1570,7 +1595,7 @@ def select_student_faculty_guide(
     return StudentFacultyGuideSelectResponse(
         ok=True,
         message="Faculty Guide Successfully Selected!",
-        selection=_build_selection_info(team, alloc, fac),
+        selection=_build_selection_info(locked_team, alloc, fac, academic_year=academic_year),
     )
 
 
@@ -2033,10 +2058,58 @@ def upsert_faculty_team_evaluation(
     return _serialize_evaluation(ev)
 
 
+def _try_auto_link_faculty_account(
+    db: Session,
+    faculty_account: FacultyAccount,
+) -> int | None:
+    """Link an unlinked FacultyAccount to an unowned Faculty row when name matches uniquely."""
+    if faculty_account.faculty_id is not None:
+        return faculty_account.faculty_id
+
+    raw_name = (faculty_account.faculty_name or "").strip().lower()
+    if not raw_name:
+        return None
+
+    def _strip_title(value: str) -> str:
+        cleaned = value.lower().strip()
+        for prefix in ("dr.", "dr ", "mr.", "mr ", "ms.", "ms ", "mrs.", "mrs ", "prof.", "prof "):
+            if cleaned.startswith(prefix):
+                cleaned = cleaned[len(prefix):].strip()
+        return " ".join(cleaned.replace(".", " ").split())
+
+    target_norm = _strip_title(raw_name)
+    taken_ids = {
+        row[0]
+        for row in db.execute(
+            select(FacultyAccount.faculty_id).where(FacultyAccount.faculty_id.is_not(None))
+        ).all()
+    }
+    candidates = db.query(Faculty).filter(Faculty.status == "Active").all()
+    exact = [f for f in candidates if f.id not in taken_ids and f.name.strip().lower() == raw_name]
+    matched = exact[0] if len(exact) == 1 else None
+    if matched is None and target_norm:
+        norm_matches = [
+            f for f in candidates if f.id not in taken_ids and _strip_title(f.name) == target_norm
+        ]
+        if len(norm_matches) == 1:
+            matched = norm_matches[0]
+
+    if matched is None:
+        return None
+
+    faculty_account.faculty_id = matched.id
+    faculty_account.faculty_name = matched.name
+    db.commit()
+    db.refresh(faculty_account)
+    return matched.id
+
+
 def get_faculty_portal_dashboard(
     db: Session,
     faculty_account: FacultyAccount,
 ) -> FacultyPortalDashboardResponse:
+    if faculty_account.faculty_id is None:
+        _try_auto_link_faculty_account(db, faculty_account)
     account_item = serialize_faculty_account(faculty_account)
     availability = get_portal_availability(db)
     if faculty_account.faculty_id is None:

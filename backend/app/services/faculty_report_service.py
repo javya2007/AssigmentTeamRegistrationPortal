@@ -42,15 +42,15 @@ FACULTY_REPORT_DEFINITIONS: dict[str, dict[str, str]] = {
         "filename": "Faculty_Team_Allocation_Report",
     },
     "two_p_teams": {
-        "title": "2P Teams Allocation Report",
+        "title": "10 Teams Allocation Report",
         "filename": "Two_P_Teams_Faculty_Report",
     },
     "three_p_teams": {
-        "title": "3P Teams Allocation Report",
+        "title": "11 Teams Allocation Report",
         "filename": "Three_P_Teams_Faculty_Report",
     },
     "four_p_teams": {
-        "title": "4P Teams Allocation Report",
+        "title": "12 Teams Allocation Report",
         "filename": "Four_P_Teams_Faculty_Report",
     },
     "unallocated_teams": {
@@ -188,9 +188,9 @@ def _collect_report_dataset(
         headers = [
             "S.No",
             "Faculty Name",
-            "2P Teams",
-            "3P Teams",
-            "4P Teams",
+            "10 Teams",
+            "11 Teams",
+            "12 Teams",
             "Total Teams",
             "Total Students",
         ]
@@ -413,7 +413,7 @@ def build_faculty_report_pdf(
     weights = []
     for h in headers:
         hl = h.lower()
-        if hl in ("s.no", "year", "semester", "2p teams", "3p teams", "4p teams", "total teams", "total students", "team size", "status"):
+        if hl in ("s.no", "year", "semester", "10 teams", "11 teams", "12 teams", "total teams", "total students", "team size", "status"):
             weights.append(1.0)
         elif hl in ("faculty id", "team id", "section", "sections", "mobile"):
             weights.append(1.4)

@@ -83,7 +83,7 @@ export default function AdminTeamsPage() {
     fetchTeams()
   }, [fetchTeams])
 
-  useAutoRefresh(() => fetchTeams({ silent: true }), { intervalMs: 60000 })
+  useAutoRefresh(() => fetchTeams({ silent: true }), { intervalMs: 10000 })
 
   const handleConfirmClearTeam = async () => {
     if (!clearTarget || clearing || clearingAll) return
