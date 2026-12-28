@@ -142,24 +142,6 @@ class ProductionCORSMiddleware(CORSMiddleware):
 
 app.add_middleware(GZipMiddleware, minimum_size=512)
 
-app.add_middleware(
-    ProductionCORSMiddleware,
-    allow_origins=settings.cors_origins_list,
-    allow_origin_regex=settings.CORS_ORIGIN_REGEX.strip() or None,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
-    expose_headers=[
-        "Content-Disposition",
-        "X-Request-ID",
-        "X-Process-Time-Ms",
-        "X-RateLimit-Limit",
-        "X-RateLimit-Remaining",
-        "X-RateLimit-Reset",
-        "Retry-After",
-    ],
-)
-
 
 @app.middleware("http")
 async def request_context_middleware(request: Request, call_next):
@@ -227,6 +209,26 @@ async def request_context_middleware(request: Request, call_next):
             elapsed_ms,
         )
     return response
+
+
+# Register ProductionCORSMiddleware last so it is outermost and wraps 500/503 responses.
+app.add_middleware(
+    ProductionCORSMiddleware,
+    allow_origins=settings.cors_origins_list,
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX.strip() or None,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+    expose_headers=[
+        "Content-Disposition",
+        "X-Request-ID",
+        "X-Process-Time-Ms",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+        "X-RateLimit-Reset",
+        "Retry-After",
+    ],
+)
 
 
 @app.exception_handler(Exception)

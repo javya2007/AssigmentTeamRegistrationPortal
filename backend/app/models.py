@@ -1045,9 +1045,6 @@ class FacultySelectionHistory(Base):
     team_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    allocation_version: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=1, server_default=text("1")
-    )
     faculty_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("faculties.id", ondelete="CASCADE"), nullable=False, index=True
     )

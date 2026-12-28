@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import {
   Award,
@@ -24,6 +24,8 @@ export default function FacultyGuidePage() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
+  const [errorStatus, setErrorStatus] = useState(null)
+  const loadInFlightRef = useRef(false)
   const [selectedFacultyId, setSelectedFacultyId] = useState(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [meetingConfirmed, setMeetingConfirmed] = useState(false)
@@ -31,12 +33,15 @@ export default function FacultyGuidePage() {
   const [submitting, setSubmitting] = useState(false)
 
   const loadStatus = useCallback(async ({ silent = false } = {}) => {
+    if (loadInFlightRef.current) return
+    loadInFlightRef.current = true
     if (silent) {
       setRefreshing(true)
     } else {
       setLoading(true)
     }
     setError('')
+    setErrorStatus(null)
     try {
       const res = await api.getFacultyGuideStatus()
       if (!res || typeof res !== 'object' || !res.team) {
@@ -49,7 +54,9 @@ export default function FacultyGuidePage() {
     } catch (err) {
       console.error('[FacultyGuidePage] Failed to load faculty guide status:', err)
       setError(err?.message || 'Unable to load faculty guide selection status.')
+      setErrorStatus(typeof err?.status === 'number' ? err.status : null)
     } finally {
+      loadInFlightRef.current = false
       setLoading(false)
       setRefreshing(false)
     }
@@ -98,19 +105,30 @@ export default function FacultyGuidePage() {
   }
 
   if (!data || !data.team) {
+    const errorTitle =
+      errorStatus === 401
+        ? 'Session expired. Please log in again.'
+        : errorStatus === 403
+        ? 'Access denied.'
+        : errorStatus === 404
+        ? 'Faculty selection details not found.'
+        : errorStatus >= 500
+        ? 'Server error while loading faculty details.'
+        : 'Unable to load faculty details. Please try again.'
     return (
       <div className="mx-auto max-w-4xl px-4 py-10 space-y-4">
-        <AlertBanner type="error" title="Unable to load faculty details. Please try again.">
+        <AlertBanner type="error" title={errorTitle}>
           {error || 'Faculty guide details are currently unavailable.'}
         </AlertBanner>
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
+            disabled={loading || refreshing}
             onClick={() => loadStatus()}
-            className="btn-primary inline-flex py-2 px-5 text-sm"
+            className="btn-primary inline-flex py-2 px-5 text-sm disabled:opacity-60"
           >
-            <RefreshCw className="h-4 w-4" />
-            Retry
+            <RefreshCw className={`h-4 w-4 ${loading || refreshing ? 'animate-spin' : ''}`} />
+            {loading || refreshing ? 'Retrying...' : 'Retry'}
           </button>
           <Link to="/status" className="btn-secondary inline-flex py-2 px-4 text-sm">
             Back to Team Status
