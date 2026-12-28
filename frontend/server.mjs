@@ -1,6 +1,7 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -26,13 +27,23 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 }
 
-function sendFile(res, filePath, method = 'GET', statusCode = 200) {
+const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.txt'])
+
+function sendFile(res, filePath, method = 'GET', statusCode = 200, acceptEncoding = '') {
   const ext = path.extname(filePath).toLowerCase()
   const contentType = MIME_TYPES[ext] || 'application/octet-stream'
   const isHtml = ext === '.html'
   const isHashedAsset = filePath.includes(`${path.sep}assets${path.sep}`)
+  const canCompress = COMPRESSIBLE_EXTS.has(ext)
+  const encoding = canCompress
+    ? acceptEncoding.includes('br')
+      ? 'br'
+      : acceptEncoding.includes('gzip')
+        ? 'gzip'
+        : null
+    : null
 
-  res.writeHead(statusCode, {
+  const headers = {
     'Content-Type': contentType,
     Vary: 'Accept-Encoding',
     'X-Content-Type-Options': 'nosniff',
@@ -43,7 +54,12 @@ function sendFile(res, filePath, method = 'GET', statusCode = 200) {
       : isHashedAsset
         ? 'public, max-age=31536000, immutable'
         : 'public, max-age=3600',
-  })
+  }
+  if (encoding) {
+    headers['Content-Encoding'] = encoding
+  }
+
+  res.writeHead(statusCode, headers)
 
   if (method === 'HEAD') {
     res.end()
@@ -57,7 +73,13 @@ function sendFile(res, filePath, method = 'GET', statusCode = 200) {
     }
     res.end('Internal Server Error')
   })
-  stream.pipe(res)
+  if (encoding === 'br') {
+    stream.pipe(zlib.createBrotliCompress()).pipe(res)
+  } else if (encoding === 'gzip') {
+    stream.pipe(zlib.createGzip()).pipe(res)
+  } else {
+    stream.pipe(res)
+  }
 }
 
 const server = http.createServer((req, res) => {
@@ -84,7 +106,7 @@ const server = http.createServer((req, res) => {
     fs.existsSync(candidatePath) &&
     fs.statSync(candidatePath).isFile()
   ) {
-    sendFile(res, candidatePath, req.method)
+    sendFile(res, candidatePath, req.method, 200, req.headers['accept-encoding'] || '')
     return
   }
 
@@ -102,7 +124,7 @@ const server = http.createServer((req, res) => {
     return
   }
 
-  sendFile(res, INDEX_HTML, req.method)
+  sendFile(res, INDEX_HTML, req.method, 200, req.headers['accept-encoding'] || '')
 })
 
 server.listen(PORT, HOST, () => {

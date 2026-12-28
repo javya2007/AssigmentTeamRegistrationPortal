@@ -513,7 +513,7 @@ def process_batch_student_import(
             )
         )
         db.commit()
-        cache_delete("admin:stats:v1")
+        cache_delete("admin:stats:v2")
 
     return BatchStudentImportResponse(
         batch=batch,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import {
   BookOpen,
@@ -380,10 +380,21 @@ export default function FacultyDashboardPage() {
     return counts
   }, [yearFilteredTeams])
 
+  const deferredTeamSearch = useDeferredValue(teamSearch)
+
   const filteredTeams = useMemo(() => {
-    const q = teamSearch.trim().toLowerCase()
+    const q = deferredTeamSearch.trim().toLowerCase()
+    const secondYearAccepted = Boolean(countValidation?.second_year?.already_final_accepted)
+    const thirdYearAccepted = Boolean(countValidation?.third_year?.already_final_accepted)
     return yearFilteredTeams.filter((team) => {
       const teamApproval = (team.approval_status || 'PENDING').toUpperCase()
+      const teamYear = team.academic_year || 'Unclassified'
+      const yearFinalized =
+        (teamYear === 'Second Year' && secondYearAccepted) ||
+        (teamYear === 'Third Year' && thirdYearAccepted)
+      if (approvalTab === 'ALL' && yearFinalized && teamApproval !== 'APPROVED') {
+        return false
+      }
       if (approvalTab !== 'ALL' && teamApproval !== approvalTab) return false
       if (sizeFilter && String(team.team_size) !== sizeFilter) return false
       const ev = evaluations[team.team_id]
@@ -399,7 +410,7 @@ export default function FacultyDashboardPage() {
           (m.registration_number || '').toLowerCase().includes(q)
       )
     })
-  }, [yearFilteredTeams, evaluations, approvalTab, teamSearch, sizeFilter, statusFilter])
+  }, [yearFilteredTeams, countValidation, evaluations, approvalTab, deferredTeamSearch, sizeFilter, statusFilter])
 
   if (loading && !dashboard) {
     return (
@@ -418,20 +429,31 @@ export default function FacultyDashboardPage() {
   }
 
   const handleConfirmApprove = async () => {
-    if (!approveTarget) return
+    if (!approveTarget || decidingApproval) return
+    const targetTeam = approveTarget
+    const previousTeams = myTeams
     setDecidingApproval(true)
     setError('')
     setNotice('')
+    setApproveTarget(null)
+    if (Array.isArray(previousTeams)) {
+      setMyTeams(
+        previousTeams.map((t) =>
+          t.team_id === targetTeam.team_id
+            ? { ...t, approval_status: 'APPROVED', rejection_reason: null }
+            : t
+        )
+      )
+    }
     try {
-      const res = await api.approveFacultyTeam(approveTarget.team_id)
-      setApproveTarget(null)
+      const res = await api.approveFacultyTeam(targetTeam.team_id)
       setNotice(
         `Team ${res.team_number} approved provisionally. Complete all decisions and match student count to finalize.`
       )
-      await loadDashboard()
+      await loadDashboard({ silent: true })
     } catch (err) {
+      setMyTeams(previousTeams)
       setError(err.message || 'Unable to approve team.')
-      setApproveTarget(null)
     } finally {
       setDecidingApproval(false)
     }
@@ -457,25 +479,37 @@ export default function FacultyDashboardPage() {
 
   const handleConfirmReject = async (e) => {
     e.preventDefault()
-    if (!rejectTarget) return
+    if (!rejectTarget || decidingApproval) return
     const trimmed = rejectReason.trim()
     if (trimmed.length < 5) {
       setRejectError('Please provide a clear rejection reason (at least 5 characters).')
       return
     }
+    const targetTeam = rejectTarget
+    const previousTeams = myTeams
     setDecidingApproval(true)
     setRejectError('')
     setError('')
     setNotice('')
+    if (Array.isArray(previousTeams)) {
+      setMyTeams(
+        previousTeams.map((t) =>
+          t.team_id === targetTeam.team_id
+            ? { ...t, approval_status: 'REJECTED', rejection_reason: trimmed }
+            : t
+        )
+      )
+    }
     try {
-      const res = await api.rejectFacultyTeam(rejectTarget.team_id, trimmed)
+      const res = await api.rejectFacultyTeam(targetTeam.team_id, trimmed)
       setRejectTarget(null)
       setRejectReason('')
       setNotice(
         `Team ${res.team_number} rejected. Notification emails with your reason have been queued.`
       )
-      await loadDashboard()
+      await loadDashboard({ silent: true })
     } catch (err) {
+      setMyTeams(previousTeams)
       setRejectError(err.message || 'Unable to reject team.')
     } finally {
       setDecidingApproval(false)
@@ -1937,7 +1971,7 @@ export default function FacultyDashboardPage() {
 
         {/* Independent Second Year (25CSE) & Third Year (24CSE) Final Acceptance Panels */}
         {countValidation && (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className={`grid grid-cols-1 gap-4 ${academicYearFilter ? '' : 'lg:grid-cols-2'}`}>
             {[
               {
                 key: 'Second Year',
@@ -1951,7 +1985,9 @@ export default function FacultyDashboardPage() {
                 buttonText: 'FINAL ACCEPT ALL APPROVED THIRD YEAR TEAMS (24CSE)',
                 summary: countValidation.third_year,
               },
-            ].map(({ key, title, buttonText, summary }) => {
+            ]
+              .filter(({ key }) => !academicYearFilter || key === academicYearFilter)
+              .map(({ key, title, buttonText, summary }) => {
               if (!summary) return null
               return (
                 <div
@@ -1963,21 +1999,17 @@ export default function FacultyDashboardPage() {
                       <h3 className="text-sm font-extrabold text-[#010D47]">
                         {title}
                       </h3>
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-extrabold ${
-                          summary.already_final_accepted
-                            ? 'bg-emerald-600 text-white'
-                            : summary.is_matched
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-red-100 text-red-800'
-                        }`}
-                      >
-                        {summary.already_final_accepted
-                          ? 'Final Accepted'
-                          : summary.is_matched
-                          ? 'Count Matched'
-                          : 'Count Mismatch'}
-                      </span>
+                      {(summary.already_final_accepted || summary.is_matched) && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-extrabold ${
+                            summary.already_final_accepted
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {summary.already_final_accepted ? 'Final Accepted' : 'Count Matched'}
+                        </span>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-3 gap-2 text-xs">
@@ -2202,7 +2234,9 @@ export default function FacultyDashboardPage() {
         {[
           { year: 'Second Year', label: 'Final Accepted Second Year Teams (25CSE)' },
           { year: 'Third Year', label: 'Final Accepted Third Year Teams (24CSE)' },
-        ].map(({ year, label }) => {
+        ]
+          .filter(({ year }) => !academicYearFilter || year === academicYearFilter)
+          .map(({ year, label }) => {
           const acceptedForYear = teams.filter(
             (t) =>
               t.is_final_accepted &&

@@ -17,6 +17,8 @@ from app.schemas import (
     TeamMemberInput,
     TeamResponse,
     TeamReviewsSummaryResponse,
+    VerifyMemberRequest,
+    VerifyMemberResponse,
     WeeklyActivityItem,
     WeeklyProgressUpdateRequest,
 )
@@ -36,6 +38,7 @@ from app.services.team_service import (
     get_student_team,
     serialize_team,
     update_team_member_contact,
+    verify_member_eligibility,
 )
 from app.services.validation import format_cgpa_display, resolve_student_group_display
 
@@ -169,6 +172,48 @@ def update_my_team_contact(
     db: Session = Depends(get_db),
 ):
     return update_team_member_contact(db=db, student=student, payload=payload)
+
+
+@router.post(
+    "/my-team/verify-member",
+    response_model=VerifyMemberResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "student_lookup",
+                settings.RATE_LIMIT_LOOKUP_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def verify_my_team_member(
+    payload: VerifyMemberRequest,
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    team = get_student_team(db, student.id, student.registration_number)
+    if team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="You are not currently registered in a team.",
+        )
+    leader_member = next((m for m in team.members if m.is_leader), None)
+    is_leader = team.leader_student_id == student.id or (
+        leader_member is not None and leader_member.student_id == student.id
+    )
+    if not is_leader:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the team leader can verify and add new members.",
+        )
+    if int(team.team_size or 0) >= 4:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Team has already reached the maximum permitted size of 4 members.",
+        )
+    return verify_member_eligibility(db, student, payload)
 
 
 @router.post(

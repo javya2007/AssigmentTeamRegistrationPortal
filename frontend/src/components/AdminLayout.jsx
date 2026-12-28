@@ -119,11 +119,18 @@ export default function AdminLayout() {
           {!isCollapsed ? (
             <BrandLogos size="sm" />
           ) : (
-            <img
-              src="/images/college-logo.jpg"
-              alt="College Logo"
-              className="h-10 w-auto rounded-lg bg-white p-0.5 object-contain"
-            />
+            <picture>
+              <source srcSet="/images/college-logo.webp" type="image/webp" />
+              <img
+                src="/images/college-logo.jpg"
+                alt="College Logo"
+                width={40}
+                height={40}
+                loading="eager"
+                decoding="async"
+                className="h-10 w-auto rounded-lg bg-white p-0.5 object-contain"
+              />
+            </picture>
           )}
 
           {isMobileDrawer ? (
@@ -202,7 +209,7 @@ export default function AdminLayout() {
                   {user?.name || 'Portal Administrator'}
                 </p>
                 <p className="text-[11px] font-bold tracking-wider text-[#00FFFF] uppercase">
-                  ADMINISTRATOR
+                  DEPT CSE
                 </p>
               </div>
             </div>
@@ -218,7 +225,7 @@ export default function AdminLayout() {
         ) : (
           <div className="flex flex-col items-center gap-2">
             <div
-              title={`${user?.name || 'Portal Administrator'} (ADMINISTRATOR)`}
+              title={`${user?.name || 'Portal Administrator'} (DEPT CSE)`}
               className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#FF6600] text-xs font-extrabold text-white"
             >
               PA

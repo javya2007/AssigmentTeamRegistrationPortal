@@ -28,6 +28,7 @@ export default function FacultyGuidePage() {
   const loadInFlightRef = useRef(false)
   const [selectedFacultyId, setSelectedFacultyId] = useState(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [confirmFaculty, setConfirmFaculty] = useState(null)
   const [meetingConfirmed, setMeetingConfirmed] = useState(false)
   const [reselecting, setReselecting] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -48,7 +49,7 @@ export default function FacultyGuidePage() {
         throw new Error('Unexpected response format from faculty guide service.')
       }
       setData(res)
-      if (res.selection?.faculty_id) {
+      if (res.selection?.faculty_id && !confirmOpen && !reselecting) {
         setSelectedFacultyId(res.selection.faculty_id)
       }
     } catch (err) {
@@ -76,18 +77,21 @@ export default function FacultyGuidePage() {
   )
 
   const handleConfirmSubmit = async () => {
-    if (!selectedFacultyId || !meetingConfirmed || submitting) return
+    const targetFacultyId = confirmFaculty?.id || selectedFacultyId
+    if (!targetFacultyId || !meetingConfirmed || submitting) return
     setSubmitting(true)
     setError('')
     try {
-      await api.selectFacultyGuide(selectedFacultyId, meetingConfirmed)
+      await api.selectFacultyGuide(targetFacultyId, meetingConfirmed)
       setConfirmOpen(false)
+      setConfirmFaculty(null)
       setMeetingConfirmed(false)
       setReselecting(false)
       await loadStatus({ silent: true })
     } catch (err) {
       console.error('[FacultyGuidePage] Failed to submit faculty guide selection:', err)
       setConfirmOpen(false)
+      setConfirmFaculty(null)
       setMeetingConfirmed(false)
       setError(err?.message || 'Failed to submit faculty guide selection.')
       await loadStatus({ silent: true })
@@ -448,7 +452,7 @@ export default function FacultyGuidePage() {
                     <select
                       id="project-faculty-select"
                       value={selectedFacultyId || ''}
-                      disabled={submitting}
+                      disabled={submitting || confirmOpen}
                       onChange={(e) =>
                         setSelectedFacultyId(e.target.value ? Number(e.target.value) : null)
                       }
@@ -505,6 +509,13 @@ export default function FacultyGuidePage() {
                       type="button"
                       disabled={!selectedFacultyId || !selectedFaculty?.can_accommodate || submitting}
                       onClick={() => {
+                        if (!selectedFaculty) return
+                        setConfirmFaculty({
+                          id: selectedFaculty.id,
+                          name: selectedFaculty.name,
+                          designation: selectedFaculty.designation,
+                          department: selectedFaculty.department,
+                        })
                         setMeetingConfirmed(false)
                         setConfirmOpen(true)
                       }}
@@ -538,12 +549,13 @@ export default function FacultyGuidePage() {
         onCancel={() => {
           if (!submitting) {
             setConfirmOpen(false)
+            setConfirmFaculty(null)
             setMeetingConfirmed(false)
           }
         }}
         onConfirm={handleConfirmSubmit}
       >
-        {selectedFaculty && (
+        {confirmFaculty && (
           <div className="space-y-3 mt-1">
             <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-[#F5F7FC] p-3.5 cursor-pointer">
               <input
@@ -554,7 +566,9 @@ export default function FacultyGuidePage() {
               />
               <span className="text-xs sm:text-sm font-semibold text-[#010D47] leading-relaxed">
                 I confirm that I have personally met{' '}
-                {selectedFaculty.name.startsWith('Dr') ? selectedFaculty.name : `Dr. ${selectedFaculty.name}`},
+                {/^(Dr\.?|Mr\.?|Mrs\.?|Ms\.?|Prof\.?)\b/i.test(String(confirmFaculty.name || '').trim())
+                  ? confirmFaculty.name
+                  : `Dr. ${confirmFaculty.name}`},
                 and the faculty has agreed to guide our team and provided us with a project discussion/meeting slot.
               </span>
             </label>

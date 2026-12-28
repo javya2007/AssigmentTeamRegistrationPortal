@@ -158,12 +158,18 @@ export default function TeamStatusPage() {
     }
     setVerifyingAddMember(true)
     try {
-      const res = await api.verifyMember(cleanedReg)
+      const res = await api.verifyMyTeamMember(cleanedReg)
       if (!res?.valid) {
         setAddMemberError(res?.message || 'Student is not eligible to join this team.')
         return
       }
       setAddVerifiedStudent(res)
+      if (res.preloaded_mobile_number) {
+        setAddMobile(res.preloaded_mobile_number)
+      }
+      if (res.preloaded_email) {
+        setAddEmail(res.preloaded_email)
+      }
     } catch (err) {
       setAddMemberError(err.message || 'Unable to verify student registration number.')
     } finally {

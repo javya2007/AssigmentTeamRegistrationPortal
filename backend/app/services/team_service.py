@@ -331,6 +331,8 @@ def verify_member_eligibility(
         preloaded_cgpa_display=format_cgpa_display(student.cgpa),
         preloaded_branch=student.branch or "CSE",
         preloaded_year=student.year or "III Year",
+        preloaded_mobile_number=student.mobile_number,
+        preloaded_email=student.email,
     )
 
 
@@ -870,7 +872,7 @@ def clear_team_registration(
             )
         )
         db.commit()
-        cache_delete("admin:stats:v1", "faculty:dashboard:v1")
+        cache_delete("admin:stats:v2", "faculty:dashboard:v1")
     except HTTPException:
         db.rollback()
         raise
@@ -1020,7 +1022,7 @@ def clear_all_team_registrations(
             counter.last_number = 0
 
         db.commit()
-        cache_delete("admin:stats:v1", "faculty:dashboard:v1")
+        cache_delete("admin:stats:v2", "faculty:dashboard:v1")
     except HTTPException:
         db.rollback()
         raise

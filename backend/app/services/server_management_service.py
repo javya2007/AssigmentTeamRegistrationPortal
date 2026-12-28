@@ -297,7 +297,7 @@ def _toggle_server_target(
     )
     db.commit()
     invalidate_portal_availability_cache()
-    cache_delete("admin:stats:v1")
+    cache_delete("admin:stats:v2")
 
     return ServerActionResponse(
         ok=True,

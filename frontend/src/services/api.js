@@ -352,6 +352,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  verifyMyTeamMember: (registration_number) =>
+    request('/api/student/my-team/verify-member', {
+      method: 'POST',
+      body: JSON.stringify({ registration_number }),
+    }),
   addStudentTeamMember: (payload) =>
     request('/api/student/my-team/members', {
       method: 'POST',

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import {
@@ -922,8 +922,10 @@ export default function AdminFacultyPage() {
       ? 'bg-red-100 text-red-800 border-red-200'
       : 'bg-amber-100 text-amber-800 border-amber-200'
 
+  const deferredDashFacultySearch = useDeferredValue(dashFacultySearch)
+
   const dashFilteredFaculties = useMemo(() => {
-    const q = dashFacultySearch.trim().toLowerCase()
+    const q = deferredDashFacultySearch.trim().toLowerCase()
     return [...(overview?.faculty_workload || [])]
       .sort((a, b) => a.original_serial_number - b.original_serial_number)
       .filter((f) => {
@@ -1594,8 +1596,6 @@ export default function AdminFacultyPage() {
                         <th className="px-3 py-2.5 text-center">4P</th>
                         <th className="px-3 py-2.5 text-center">Teams</th>
                         <th className="px-3 py-2.5 text-center">Students</th>
-                        <th className="px-3 py-2.5 text-center">Exp / Act (Diff)</th>
-                        <th className="px-3 py-2.5 text-center">P / A / R</th>
                         <th className="px-3 py-2.5">Status</th>
                         <th className="px-3 py-2.5 text-right">Actions</th>
                       </tr>
@@ -1674,25 +1674,6 @@ export default function AdminFacultyPage() {
                             </td>
                             <td className="px-3 py-2.5 text-center font-extrabold text-[#FF6600]">
                               {rowCounts.total_students}
-                            </td>
-                            <td className="px-3 py-2.5 text-center text-xs font-bold whitespace-nowrap">
-                              <span className="text-[#010D47]">
-                                {f.expected_student_count ?? 0} / {f.actual_student_count ?? 0}
-                              </span>{' '}
-                              <span
-                                className={
-                                  (f.student_count_difference ?? 0) === 0
-                                    ? 'text-emerald-700'
-                                    : 'text-red-700'
-                                }
-                              >
-                                ({f.student_count_difference >= 0 ? `+${f.student_count_difference ?? 0}` : f.student_count_difference})
-                              </span>
-                            </td>
-                            <td className="px-3 py-2.5 text-center text-xs font-semibold whitespace-nowrap">
-                              <span className="text-amber-700">{f.pending_teams_count ?? 0}</span> /{' '}
-                              <span className="text-emerald-700">{f.approved_teams_count ?? 0}</span> /{' '}
-                              <span className="text-red-700">{f.rejected_teams_count ?? 0}</span>
                             </td>
                             <td className="px-3 py-2.5">
                               <div className="flex flex-col gap-1">

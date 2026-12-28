@@ -232,6 +232,8 @@ class VerifyMemberResponse(BaseModel):
     preloaded_cgpa_display: str | None = None
     preloaded_branch: str | None = None
     preloaded_year: str | None = None
+    preloaded_mobile_number: str | None = None
+    preloaded_email: str | None = None
     already_registered: bool = False
     not_found: bool = False
 

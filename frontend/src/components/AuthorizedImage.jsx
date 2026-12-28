@@ -53,5 +53,5 @@ export default function AuthorizedImage({ path, alt = 'Visit photograph', classN
     return <div className="h-40 w-full animate-pulse rounded-xl bg-slate-200" />
   }
 
-  return <img src={src} alt={alt} className={className} />
+  return <img src={src} alt={alt} loading="lazy" decoding="async" className={className} />
 }

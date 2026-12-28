@@ -7,25 +7,33 @@ export default function BrandLogos({ size = 'md' }) {
     <div
       className={`inline-flex shrink-0 items-center bg-white shadow-sm border border-[#00FFFF]/45 ${containerPad}`}
     >
-      <img
-        src="/images/college-logo.jpg"
-        alt="College Logo"
-        width={48}
-        height={48}
-        decoding="async"
-        fetchpriority="high"
-        className={`${collegeHeight} w-auto object-contain`}
-      />
+      <picture>
+        <source srcSet="/images/college-logo.webp" type="image/webp" />
+        <img
+          src="/images/college-logo.jpg"
+          alt="College Logo"
+          width={48}
+          height={48}
+          loading="eager"
+          decoding="async"
+          fetchPriority="high"
+          className={`${collegeHeight} w-auto object-contain`}
+        />
+      </picture>
       <span className="h-9 w-px bg-slate-200" aria-hidden="true" />
-      <img
-        src="/images/dept-logo.png"
-        alt="Department of CSE Logo"
-        width={44}
-        height={44}
-        decoding="async"
-        fetchpriority="high"
-        className={`${deptHeight} w-auto object-contain`}
-      />
+      <picture>
+        <source srcSet="/images/dept-logo.webp" type="image/webp" />
+        <img
+          src="/images/dept-logo.png"
+          alt="Department of CSE Logo"
+          width={44}
+          height={44}
+          loading="eager"
+          decoding="async"
+          fetchPriority="high"
+          className={`${deptHeight} w-auto object-contain`}
+        />
+      </picture>
     </div>
   )
 }
