@@ -10,7 +10,9 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models import (
     Faculty,
+    FacultyTeamAllocation,
     FacultyVisit,
+    ProjectReview,
     ProjectTitleSubmission,
     Student,
     Team,
@@ -494,6 +496,180 @@ def build_portal_activity_summary_excel_bytes(db: Session) -> bytes:
     return _to_xlsx_bytes(wb)
 
 
+def _build_team_summary_report(
+    db: Session, sheet_title: str, headers: list[str], row_builder
+) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = sheet_title
+    _style_header_row(ws, headers)
+
+    teams = (
+        db.query(Team)
+        .options(
+            joinedload(Team.members),
+            joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
+        )
+        .order_by(Team.team_number.asc())
+        .all()
+    )
+    latest_titles: dict[int, ProjectTitleSubmission] = {}
+    for sub in (
+        db.query(ProjectTitleSubmission)
+        .order_by(ProjectTitleSubmission.version.asc(), ProjectTitleSubmission.id.asc())
+        .all()
+    ):
+        latest_titles[sub.team_id] = sub
+
+    latest_reviews: dict[int, ProjectReview] = {}
+    for rev in (
+        db.query(ProjectReview)
+        .order_by(ProjectReview.review_number.asc(), ProjectReview.id.asc())
+        .all()
+    ):
+        latest_reviews[rev.team_id] = rev
+
+    row_num = 2
+    for t in teams:
+        vals = row_builder(t, latest_titles.get(t.id), latest_reviews.get(t.id))
+        if vals is None:
+            continue
+        fill = EVEN_ROW_FILL if row_num % 2 == 0 else ODD_ROW_FILL
+        for col_idx, val in enumerate(vals, start=1):
+            c = ws.cell(row=row_num, column=col_idx, value=val)
+            c.fill = fill
+            c.font = MEMBER_FONT
+            c.border = CELL_BORDER
+            c.alignment = Alignment(horizontal="left" if col_idx in (3, 4, 7) else "center", vertical="center")
+        row_num += 1
+    _finalize_sheet(ws, len(headers), max(1, row_num - 1))
+    return _to_xlsx_bytes(wb)
+
+
+def build_faculty_meeting_report_excel_bytes(db: Session) -> bytes:
+    headers = [
+        "Team Number",
+        "Academic Year",
+        "Team Leader",
+        "Faculty Name",
+        "Student Confirmed Meeting",
+        "Faculty Meeting Status",
+        "Meeting Date",
+        "Next Meeting Date",
+        "Meeting Remarks",
+    ]
+
+    def _row(t: Team, _title, _rev):
+        alloc = t.faculty_allocation
+        fac = alloc.faculty if alloc else None
+        leader = next((m for m in (t.members or []) if m.is_leader), None)
+        yr, _, _ = resolve_team_academic_year(t.team_number)
+        return [
+            t.team_number,
+            yr,
+            f"{leader.student_name} ({leader.registration_number})" if leader else "—",
+            fac.name if fac else "Not Assigned",
+            "Yes" if getattr(t, "meeting_confirmed_by_student", False) else "No",
+            getattr(t, "faculty_meeting_status", "AWAITING_VERIFICATION") or "AWAITING_VERIFICATION",
+            t.faculty_meeting_date.isoformat() if getattr(t, "faculty_meeting_date", None) else "—",
+            t.next_meeting_date.isoformat() if getattr(t, "next_meeting_date", None) else "—",
+            getattr(t, "faculty_meeting_remarks", None) or "—",
+        ]
+
+    return _build_team_summary_report(db, "Faculty_Meeting_Report", headers, _row)
+
+
+def build_faculty_approval_report_excel_bytes(db: Session) -> bytes:
+    headers = [
+        "Team Number",
+        "Academic Year",
+        "Team Leader",
+        "Faculty Name",
+        "Approval Status",
+        "Rejection Reason",
+        "Allocated At (UTC)",
+    ]
+
+    def _row(t: Team, _title, _rev):
+        alloc = t.faculty_allocation
+        fac = alloc.faculty if alloc else None
+        leader = next((m for m in (t.members or []) if m.is_leader), None)
+        yr, _, _ = resolve_team_academic_year(t.team_number)
+        return [
+            t.team_number,
+            yr,
+            f"{leader.student_name} ({leader.registration_number})" if leader else "—",
+            fac.name if fac else "Not Assigned",
+            t.approval_status or "PENDING",
+            t.rejection_reason or "—",
+            alloc.allocated_at.strftime("%Y-%m-%d %H:%M") if alloc and alloc.allocated_at else "—",
+        ]
+
+    return _build_team_summary_report(db, "Faculty_Approval_Report", headers, _row)
+
+
+def build_project_progress_report_excel_bytes(db: Session) -> bytes:
+    headers = [
+        "Team Number",
+        "Academic Year",
+        "Team Leader",
+        "Faculty Name",
+        "Project Title",
+        "Title Status",
+        "Latest Review Stage",
+        "Progress %",
+    ]
+
+    def _row(t: Team, title: ProjectTitleSubmission | None, rev: ProjectReview | None):
+        alloc = t.faculty_allocation
+        fac = alloc.faculty if alloc else None
+        leader = next((m for m in (t.members or []) if m.is_leader), None)
+        yr, _, _ = resolve_team_academic_year(t.team_number)
+        return [
+            t.team_number,
+            yr,
+            f"{leader.student_name} ({leader.registration_number})" if leader else "—",
+            fac.name if fac else "Not Assigned",
+            title.title if title else "—",
+            title.status if title else "NOT_SUBMITTED",
+            rev.review_stage if rev else "No Reviews",
+            f"{rev.progress_percentage}%" if rev else "0%",
+        ]
+
+    return _build_team_summary_report(db, "Project_Progress_Report", headers, _row)
+
+
+def build_faculty_allocation_report_excel_bytes(db: Session) -> bytes:
+    headers = [
+        "Faculty Name",
+        "Department",
+        "Team Number",
+        "Academic Year",
+        "Team Leader",
+        "Team Size",
+        "Approval Status",
+    ]
+
+    def _row(t: Team, _title, _rev):
+        alloc = t.faculty_allocation
+        if not alloc or not alloc.faculty:
+            return None
+        fac = alloc.faculty
+        leader = next((m for m in (t.members or []) if m.is_leader), None)
+        yr, _, _ = resolve_team_academic_year(t.team_number)
+        return [
+            fac.name,
+            fac.department or "CSE",
+            t.team_number,
+            yr,
+            f"{leader.student_name} ({leader.registration_number})" if leader else "—",
+            t.team_size,
+            t.approval_status or "PENDING",
+        ]
+
+    return _build_team_summary_report(db, "Faculty_Team_Allocations", headers, _row)
+
+
 REPORT_BUILDERS = {
     "Registered_Students.xlsx": build_registered_students_excel_bytes,
     "Not_Registered_Students.xlsx": build_not_registered_students_excel_bytes,
@@ -503,6 +679,10 @@ REPORT_BUILDERS = {
     "Complete_Student_Database.xlsx": build_complete_student_database_excel_bytes,
     "Complete_Team_Details.xlsx": build_complete_team_details_excel_bytes,
     "Portal_Activity_Summary.xlsx": build_portal_activity_summary_excel_bytes,
+    "Faculty_Meeting_Report.xlsx": build_faculty_meeting_report_excel_bytes,
+    "Faculty_Approval_Report.xlsx": build_faculty_approval_report_excel_bytes,
+    "Project_Progress_Report.xlsx": build_project_progress_report_excel_bytes,
+    "Faculty_Wise_Team_Allocation_Report.xlsx": build_faculty_allocation_report_excel_bytes,
 }
 
 

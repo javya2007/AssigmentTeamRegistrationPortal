@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Eye, Search, Trash2 } from 'lucide-react'
 import { api } from '../../services/api'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { ALL_SECTIONS } from '../../services/validation'
 import { TableSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
@@ -37,9 +38,11 @@ export default function AdminTeamsPage() {
     return () => clearTimeout(timer)
   }, [search])
 
-  const fetchTeams = useCallback(async () => {
-    setLoading(true)
-    setError('')
+  const fetchTeams = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true)
+      setError('')
+    }
     try {
       const [data, approvalsData] = await Promise.all([
         api.getAdminTeams({
@@ -70,15 +73,17 @@ export default function AdminTeamsPage() {
         setTotalCount(data.total || 0)
       }
     } catch (err) {
-      setError(err.message || 'Failed to load teams.')
+      if (!silent) setError(err.message || 'Failed to load teams.')
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [sizeFilter, sectionFilter, academicYearFilter, debouncedSearch, page])
 
   useEffect(() => {
     fetchTeams()
   }, [fetchTeams])
+
+  useAutoRefresh(() => fetchTeams({ silent: true }), { intervalMs: 60000 })
 
   const handleConfirmClearTeam = async () => {
     if (!clearTarget || clearing || clearingAll) return

@@ -18,8 +18,10 @@ from app.models import (
     Faculty,
     FacultyAccount,
     FacultyAuditLog,
+    FacultySelectionHistory,
     FacultySubjectAllocation,
     FacultyTeamAllocation,
+    PortalAuditLog,
     ProjectTitleSubmission,
     Student,
     Team,
@@ -33,6 +35,9 @@ from app.schemas import (
     FacultyAccountItem,
     FacultyAccountPasswordUpdateRequest,
     FacultyAccountProvisionAllResponse,
+    FacultyMeetingVerifyRequest,
+    FacultyMeetingVerifyResponse,
+    FacultySelectionHistoryItem,
     FacultyAccountResetResponse,
     FacultyAllocatedTeamItem,
     FacultyClearAssignedTeamsRequest,
@@ -311,6 +316,19 @@ def get_faculty_details(
                 allocated_by=alloc.allocated_by,
                 allocated_at=alloc.allocated_at,
                 submitted_at=team.submitted_at,
+                meeting_confirmed_by_student=bool(
+                    getattr(team, "meeting_confirmed_by_student", False)
+                ),
+                meeting_confirmed_at=getattr(team, "meeting_confirmed_at", None),
+                faculty_meeting_status=(
+                    getattr(team, "faculty_meeting_status", None) or "AWAITING_VERIFICATION"
+                ),
+                faculty_meeting_remarks=getattr(team, "faculty_meeting_remarks", None),
+                faculty_meeting_date=getattr(team, "faculty_meeting_date", None),
+                next_meeting_date=getattr(team, "next_meeting_date", None),
+                faculty_meeting_verified_at=getattr(
+                    team, "faculty_meeting_verified_at", None
+                ),
                 project_title=__import__(
                     "app.services.project_title_service",
                     fromlist=["build_project_title_summary"],
@@ -1175,68 +1193,68 @@ def get_faculty_dashboard_overview(db: Session) -> FacultyDashboardOverview:
     return FacultyDashboardOverview(**payload)
 
 
-def _build_selection_info(team: Team, alloc: FacultyTeamAllocation, fac: Faculty) -> FacultyGuideSelectionInfo:
+def _build_selection_info(
+    team: Team,
+    alloc: FacultyTeamAllocation,
+    fac: Faculty,
+    academic_year: str = "III Year",
+) -> FacultyGuideSelectionInfo:
     team_resp = serialize_team(team)
     return FacultyGuideSelectionInfo(
         team_number=team.team_number,
         team_size=team.team_size,
+        academic_year=academic_year,
         faculty_id=fac.id,
         faculty_name=fac.name,
         faculty_department=fac.department,
         faculty_designation=fac.designation,
         allocated_at=alloc.allocated_at,
+        approval_status=(team.approval_status or "PENDING").upper(),
+        rejection_reason=team.rejection_reason,
+        approved_at=team.approved_at,
+        rejected_at=team.rejected_at,
+        meeting_confirmed=bool(getattr(team, "meeting_confirmed_by_student", False)),
+        meeting_confirmed_at=getattr(team, "meeting_confirmed_at", None),
+        faculty_meeting_status=(
+            getattr(team, "faculty_meeting_status", None) or "AWAITING_VERIFICATION"
+        ),
+        faculty_meeting_date=getattr(team, "faculty_meeting_date", None),
+        next_meeting_date=getattr(team, "next_meeting_date", None),
+        faculty_meeting_remarks=getattr(team, "faculty_meeting_remarks", None),
         members=team_resp.members,
     )
 
 
-def get_student_faculty_guide_status(
-    db: Session, student: Student
-) -> StudentFacultyGuideStatusResponse:
-    """Return Faculty Guide Selection status, locked selection (if any), and year-eligible faculty options."""
-    team = get_student_team(db, student.id, student.registration_number)
-    if team is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No registered team found for your account. Please complete team registration first.",
-        )
-
-    academic_year = _resolve_academic_year_label(student, team)
-    team_resp = serialize_team(team)
-    existing_alloc = (
-        db.query(FacultyTeamAllocation)
-        .options(joinedload(FacultyTeamAllocation.faculty))
-        .filter(FacultyTeamAllocation.team_id == team.id)
-        .first()
+def _get_team_selection_history(db: Session, team_id: int) -> list[FacultySelectionHistoryItem]:
+    rows = (
+        db.query(FacultySelectionHistory)
+        .options(joinedload(FacultySelectionHistory.faculty))
+        .filter(FacultySelectionHistory.team_id == team_id)
+        .order_by(FacultySelectionHistory.created_at.desc(), FacultySelectionHistory.id.desc())
+        .all()
     )
-
-    availability = get_portal_availability(db)
-    server_available = availability.faculty_selection_available
-
-    if existing_alloc is not None and existing_alloc.faculty is not None:
-        return StudentFacultyGuideStatusResponse(
-            server_available=server_available,
-            already_selected=True,
-            academic_year=academic_year,
-            message="Faculty Guide Successfully Selected!",
-            team=team_resp,
-            selection=_build_selection_info(team, existing_alloc, existing_alloc.faculty),
-            faculties=[],
+    return [
+        FacultySelectionHistoryItem(
+            id=r.id,
+            faculty_id=r.faculty_id,
+            faculty_name=r.faculty.name if r.faculty else f"Faculty #{r.faculty_id}",
+            faculty_department=r.faculty.department if r.faculty else None,
+            faculty_designation=r.faculty.designation if r.faculty else None,
+            selected_by_reg=r.selected_by_reg,
+            meeting_confirmed=bool(r.meeting_confirmed),
+            meeting_confirmed_at=r.meeting_confirmed_at,
+            approval_status=r.approval_status,
+            rejection_reason=r.rejection_reason,
+            decided_at=r.decided_at,
+            created_at=r.created_at,
         )
+        for r in rows
+    ]
 
-    if not server_available:
-        return StudentFacultyGuideStatusResponse(
-            server_available=False,
-            already_selected=False,
-            academic_year=academic_year,
-            message=(
-                "Faculty guide selection has not been started by the college administration. "
-                "Please wait. Once the Faculty Selection Server is activated, the administration will notify you."
-            ),
-            team=team_resp,
-            selection=None,
-            faculties=[],
-        )
 
+def _build_year_faculty_options(
+    db: Session, academic_year: str, team_size: int
+) -> list[FacultyGuideOptionItem]:
     active_faculties = (
         db.query(Faculty)
         .filter(
@@ -1263,9 +1281,7 @@ def get_student_faculty_guide_status(
         remaining = max(0, int(cap) - assigned_students)
         allocated_teams = alloc_map.get(fac.id, 0)
         max_t = int(fac.max_teams if fac.max_teams is not None else 4)
-        can_accommodate = (
-            team.team_size in (2, 3, 4) and remaining >= team.team_size
-        )
+        can_accommodate = team_size in (2, 3, 4) and remaining >= team_size
         options.append(
             FacultyGuideOptionItem(
                 id=fac.id,
@@ -1284,22 +1300,101 @@ def get_student_faculty_guide_status(
                 is_full=(remaining < 2),
             )
         )
+    return options
 
+
+def get_student_faculty_guide_status(
+    db: Session, student: Student
+) -> StudentFacultyGuideStatusResponse:
+    """Return Faculty Guide Selection status, locked/rejected selection, history, and year-eligible options."""
+    team = get_student_team(db, student.id, student.registration_number)
+    if team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No registered team found for your account. Please complete team registration first.",
+        )
+
+    academic_year = _resolve_academic_year_label(student, team)
+    team_resp = serialize_team(team)
+    existing_alloc = (
+        db.query(FacultyTeamAllocation)
+        .options(joinedload(FacultyTeamAllocation.faculty))
+        .filter(FacultyTeamAllocation.team_id == team.id)
+        .first()
+    )
+    history = _get_team_selection_history(db, team.id)
+
+    availability = get_portal_availability(db)
+    server_available = availability.faculty_selection_available
+
+    if existing_alloc is not None and existing_alloc.faculty is not None:
+        approval_st = (team.approval_status or "PENDING").upper()
+        if approval_st == "APPROVED":
+            msg = "Faculty Guide Approved!"
+        elif approval_st == "REJECTED":
+            msg = "Your Faculty Has Rejected Your Team"
+        else:
+            msg = "Waiting for Faculty Approval"
+        can_reselect = approval_st == "REJECTED"
+        fac_options = (
+            _build_year_faculty_options(db, academic_year, team.team_size)
+            if (can_reselect and server_available)
+            else []
+        )
+        return StudentFacultyGuideStatusResponse(
+            server_available=server_available,
+            already_selected=True,
+            can_choose_another_faculty=can_reselect,
+            academic_year=academic_year,
+            message=msg,
+            team=team_resp,
+            selection=_build_selection_info(
+                team, existing_alloc, existing_alloc.faculty, academic_year=academic_year
+            ),
+            selection_history=history,
+            faculties=fac_options,
+        )
+
+    if not server_available:
+        return StudentFacultyGuideStatusResponse(
+            server_available=False,
+            already_selected=False,
+            can_choose_another_faculty=False,
+            academic_year=academic_year,
+            message=(
+                "Faculty guide selection has not been started by the college administration. "
+                "Please wait. Once the Faculty Selection Server is activated, the administration will notify you."
+            ),
+            team=team_resp,
+            selection=None,
+            selection_history=history,
+            faculties=[],
+        )
+
+    options = _build_year_faculty_options(db, academic_year, team.team_size)
     return StudentFacultyGuideStatusResponse(
         server_available=True,
         already_selected=False,
+        can_choose_another_faculty=False,
         academic_year=academic_year,
         message=None,
         team=team_resp,
         selection=None,
+        selection_history=history,
         faculties=options,
     )
 
 
 def select_student_faculty_guide(
-    db: Session, student: Student, faculty_id: int
+    db: Session, student: Student, faculty_id: int, meeting_confirmed: bool = False
 ) -> StudentFacultyGuideSelectResponse:
-    """Transactionally lock Team & Faculty rows, validate year-wise student capacity, and record selection."""
+    """Transactionally lock Team & Faculty rows, validate meeting confirmation & capacity, and record selection."""
+    if not meeting_confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="You must confirm that you have personally met the selected faculty guide before submitting.",
+        )
+
     ensure_faculty_selection_available(db)
 
     team = get_student_team(db, student.id, student.registration_number)
@@ -1317,7 +1412,6 @@ def select_student_faculty_guide(
 
     academic_year = _resolve_academic_year_label(student, team)
 
-    # Lock Team and Faculty rows to prevent duplicate submissions or concurrent over-allocation
     locked_team = (
         db.execute(select(Team).where(Team.id == team.id).with_for_update())
         .scalars()
@@ -1331,7 +1425,8 @@ def select_student_faculty_guide(
         .filter(FacultyTeamAllocation.team_id == locked_team.id)
         .first()
     )
-    if existing is not None:
+    current_approval = (getattr(locked_team, "approval_status", "PENDING") or "PENDING").upper()
+    if existing is not None and current_approval != "REJECTED":
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1366,6 +1461,8 @@ def select_student_faculty_guide(
 
     year_counts = _compute_faculty_year_student_counts(db, academic_year)
     current_assigned_students = year_counts.get(fac.id, 0)
+    if existing is not None and existing.faculty_id == fac.id:
+        current_assigned_students = max(0, current_assigned_students - locked_team.team_size)
     remaining = int(year_cap) - current_assigned_students
     if current_assigned_students + locked_team.team_size > int(year_cap):
         db.rollback()
@@ -1377,21 +1474,71 @@ def select_student_faculty_guide(
             ),
         )
 
-    alloc = FacultyTeamAllocation(
-        faculty_id=fac.id,
-        team_id=locked_team.id,
-        allocated_by=f"student:{student.registration_number}",
-    )
+    now = datetime.now(timezone.utc)
+    previous_faculty_id = existing.faculty_id if existing is not None else None
+    if existing is not None:
+        existing.faculty_id = fac.id
+        existing.allocated_by = f"student:{student.registration_number}"
+        existing.allocated_at = now
+        alloc = existing
+    else:
+        alloc = FacultyTeamAllocation(
+            faculty_id=fac.id,
+            team_id=locked_team.id,
+            allocated_by=f"student:{student.registration_number}",
+        )
+        db.add(alloc)
+
     locked_team.approval_status = "PENDING"
-    db.add(alloc)
+    locked_team.approved_by = None
+    locked_team.approved_at = None
+    locked_team.rejected_by = None
+    locked_team.rejected_at = None
+    locked_team.rejection_reason = None
+    locked_team.meeting_confirmed_by_student = True
+    locked_team.meeting_confirmed_at = now
+    locked_team.meeting_confirmed_faculty_id = fac.id
+    locked_team.meeting_confirmed_by_reg = student.registration_number
+    locked_team.faculty_meeting_status = "AWAITING_VERIFICATION"
+    locked_team.faculty_meeting_remarks = None
+    locked_team.faculty_meeting_date = None
+    locked_team.next_meeting_date = None
+    locked_team.faculty_meeting_verified_by = None
+    locked_team.faculty_meeting_verified_at = None
+
+    db.add(
+        FacultySelectionHistory(
+            team_id=locked_team.id,
+            faculty_id=fac.id,
+            selected_by_reg=student.registration_number,
+            meeting_confirmed=True,
+            meeting_confirmed_at=now,
+            approval_status="PENDING",
+        )
+    )
+    db.add(
+        PortalAuditLog(
+            actor_role="student",
+            actor_identifier=student.registration_number,
+            action="FACULTY_GUIDE_RESELECTED" if previous_faculty_id else "FACULTY_GUIDE_SELECTED",
+            entity_type="team",
+            entity_id=locked_team.id,
+            team_id=locked_team.id,
+            details=f"Selected {fac.name} (faculty_id={fac.id}) with meeting_confirmed=True",
+        )
+    )
     db.add(
         AllocationHistory(
             team_id=locked_team.id,
             team_number=locked_team.team_number,
-            previous_faculty_id=None,
+            previous_faculty_id=previous_faculty_id,
             new_faculty_id=fac.id,
-            action="ALLOCATE",
-            reason="Student portal faculty guide selection",
+            action="REASSIGN" if previous_faculty_id else "ALLOCATE",
+            reason=(
+                "Student re-selected faculty guide after rejection"
+                if previous_faculty_id
+                else "Student portal faculty guide selection"
+            ),
             changed_by=student.registration_number,
         )
     )
@@ -2003,6 +2150,47 @@ def decide_faculty_team_approval(
         locked_team.approved_at = None
         msg = f"Team {locked_team.team_number} has been rejected."
 
+    latest_hist = (
+        db.query(FacultySelectionHistory)
+        .filter(
+            FacultySelectionHistory.team_id == locked_team.id,
+            FacultySelectionHistory.faculty_id == faculty_account.faculty_id,
+        )
+        .order_by(FacultySelectionHistory.id.desc())
+        .first()
+    )
+    if latest_hist is not None:
+        latest_hist.approval_status = locked_team.approval_status
+        latest_hist.rejection_reason = locked_team.rejection_reason
+        latest_hist.decided_by_faculty_id = faculty_account.faculty_id
+        latest_hist.decided_at = now
+    else:
+        db.add(
+            FacultySelectionHistory(
+                team_id=locked_team.id,
+                faculty_id=faculty_account.faculty_id,
+                selected_by_reg="existing",
+                meeting_confirmed=bool(getattr(locked_team, "meeting_confirmed_by_student", False)),
+                meeting_confirmed_at=getattr(locked_team, "meeting_confirmed_at", None),
+                approval_status=locked_team.approval_status,
+                rejection_reason=locked_team.rejection_reason,
+                decided_by_faculty_id=faculty_account.faculty_id,
+                decided_at=now,
+            )
+        )
+
+    db.add(
+        PortalAuditLog(
+            actor_role="faculty",
+            actor_identifier=faculty_account.username,
+            action=f"TEAM_{locked_team.approval_status}",
+            entity_type="team",
+            entity_id=locked_team.id,
+            team_id=locked_team.id,
+            details=locked_team.rejection_reason or "Approved by assigned faculty",
+        )
+    )
+
     db.commit()
     db.refresh(locked_team)
     _invalidate_faculty_caches()
@@ -2109,4 +2297,72 @@ def clear_faculty_assigned_teams(
             f"Unassigned {len(affected_numbers)} team(s) from your portal while preserving "
             "all student, team, and review history records."
         ),
+    )
+
+
+def verify_faculty_team_meeting(
+    db: Session,
+    faculty_account: FacultyAccount,
+    team_id: int,
+    payload: FacultyMeetingVerifyRequest,
+) -> FacultyMeetingVerifyResponse:
+    """Verify whether an assigned team actually completed their meeting with the faculty."""
+    if faculty_account.faculty_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your faculty account is not linked to a faculty supervisor record.",
+        )
+
+    team = db.query(Team).filter(Team.id == team_id).first()
+    if team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Team not found.",
+        )
+
+    alloc = (
+        db.query(FacultyTeamAllocation)
+        .filter(FacultyTeamAllocation.team_id == team.id)
+        .first()
+    )
+    if alloc is None or alloc.faculty_id != faculty_account.faculty_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only verify meetings for teams assigned to you.",
+        )
+
+    now = datetime.now(timezone.utc)
+    cleaned_remarks = (
+        " ".join(payload.remarks.strip().split()) if payload.remarks else None
+    )
+    team.faculty_meeting_status = payload.status
+    team.faculty_meeting_remarks = cleaned_remarks or None
+    team.faculty_meeting_date = payload.meeting_date
+    team.next_meeting_date = payload.next_meeting_date
+    team.faculty_meeting_verified_by = faculty_account.faculty_id
+    team.faculty_meeting_verified_at = now
+
+    db.add(
+        PortalAuditLog(
+            actor_role="faculty",
+            actor_identifier=faculty_account.username,
+            action=f"MEETING_{payload.status}",
+            entity_type="team",
+            entity_id=team.id,
+            team_id=team.id,
+            details=cleaned_remarks or f"Marked meeting {payload.status}",
+        )
+    )
+    db.commit()
+    db.refresh(team)
+
+    return FacultyMeetingVerifyResponse(
+        ok=True,
+        message=f"Meeting status for Team {team.team_number} updated to {payload.status.replace('_', ' ').title()}.",
+        team_id=team.id,
+        faculty_meeting_status=team.faculty_meeting_status,
+        faculty_meeting_date=team.faculty_meeting_date,
+        next_meeting_date=team.next_meeting_date,
+        faculty_meeting_remarks=team.faculty_meeting_remarks,
+        faculty_meeting_verified_at=team.faculty_meeting_verified_at,
     )

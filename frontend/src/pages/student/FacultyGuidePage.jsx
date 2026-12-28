@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { api } from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import AlertBanner from '../../components/AlertBanner'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import { FacultyGuideSkeleton } from '../../components/Skeletons'
@@ -25,6 +26,8 @@ export default function FacultyGuidePage() {
   const [error, setError] = useState('')
   const [selectedFacultyId, setSelectedFacultyId] = useState(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [meetingConfirmed, setMeetingConfirmed] = useState(false)
+  const [reselecting, setReselecting] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
   const loadStatus = useCallback(async ({ silent = false } = {}) => {
@@ -56,21 +59,29 @@ export default function FacultyGuidePage() {
     loadStatus()
   }, [loadStatus])
 
+  useAutoRefresh(() => loadStatus({ silent: true }), {
+    intervalMs: 60000,
+    enabled: !confirmOpen,
+  })
+
   const selectedFaculty = (data?.faculties || []).find(
     (f) => f.id === selectedFacultyId
   )
 
   const handleConfirmSubmit = async () => {
-    if (!selectedFacultyId || submitting) return
+    if (!selectedFacultyId || !meetingConfirmed || submitting) return
     setSubmitting(true)
     setError('')
     try {
-      await api.selectFacultyGuide(selectedFacultyId)
+      await api.selectFacultyGuide(selectedFacultyId, meetingConfirmed)
       setConfirmOpen(false)
+      setMeetingConfirmed(false)
+      setReselecting(false)
       await loadStatus({ silent: true })
     } catch (err) {
       console.error('[FacultyGuidePage] Failed to submit faculty guide selection:', err)
       setConfirmOpen(false)
+      setMeetingConfirmed(false)
       setError(err?.message || 'Failed to submit faculty guide selection.')
       await loadStatus({ silent: true })
     } finally {
@@ -113,9 +124,12 @@ export default function FacultyGuidePage() {
     team,
     server_available: serverAvailable,
     already_selected: alreadySelected,
+    can_choose_another_faculty: canChooseAnother,
     selection,
+    selection_history: selectionHistory = [],
   } = data
   const faculties = Array.isArray(data.faculties) ? data.faculties : []
+  const approvalStatus = (selection?.approval_status || 'PENDING').toUpperCase()
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
@@ -187,25 +201,82 @@ export default function FacultyGuidePage() {
         <div className="p-6 sm:p-8 space-y-6">
           {error && <AlertBanner type="error">{error}</AlertBanner>}
 
-          {/* CASE 1: Already Selected (Locked Confirmation) */}
-          {alreadySelected && selection ? (
+          {/* CASE 1: Already Selected (Pending / Approved / Rejected) */}
+          {alreadySelected && selection && !reselecting ? (
             <div className="space-y-6">
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center space-y-3">
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                  <CheckCircle2 className="h-8 w-8" />
+              {approvalStatus === 'APPROVED' ? (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center space-y-3">
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                    <CheckCircle2 className="h-8 w-8" />
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-emerald-900">
+                    Faculty Guide Approved!
+                  </h2>
+                  <p className="text-sm text-emerald-800 max-w-xl mx-auto">
+                    Your selected faculty guide has approved your team. You can proceed with project title submission and progress tracking.
+                  </p>
+                  <span className="inline-flex items-center rounded-full bg-emerald-600 px-3.5 py-1 text-xs font-extrabold text-white">
+                    Approved
+                  </span>
                 </div>
-                <h2 className="text-xl sm:text-2xl font-extrabold text-emerald-900">
-                  Faculty Guide Successfully Selected!
-                </h2>
-              </div>
+              ) : approvalStatus === 'REJECTED' ? (
+                <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center space-y-4">
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-red-100 text-red-700">
+                    <Lock className="h-7 w-7" />
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-red-900">
+                    Your Faculty Has Rejected Your Team
+                  </h2>
+                  <p className="text-sm text-red-800 max-w-2xl mx-auto leading-relaxed">
+                    Your faculty has rejected your team due to the following reason:{' '}
+                    <strong>{selection.rejection_reason || 'No reason specified'}</strong>. Please contact another available faculty guide and submit a new selection.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <span className="inline-flex items-center rounded-full bg-red-600 px-3.5 py-1 text-xs font-extrabold text-white">
+                      Rejected
+                    </span>
+                    {canChooseAnother && serverAvailable && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFacultyId(null)
+                          setMeetingConfirmed(false)
+                          setReselecting(true)
+                        }}
+                        className="btn-primary py-2 px-5 text-xs sm:text-sm"
+                      >
+                        Choose Another Faculty
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center space-y-3">
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                    <Clock className="h-8 w-8" />
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-amber-900">
+                    Waiting for Faculty Approval
+                  </h2>
+                  <p className="text-sm text-amber-800 max-w-xl mx-auto">
+                    Your faculty guide selection has been submitted successfully. Please meet your selected faculty guide and get your team approved.
+                  </p>
+                  <span className="inline-flex items-center rounded-full bg-[#FF6600] px-3.5 py-1 text-xs font-extrabold text-white">
+                    Pending Approval
+                  </span>
+                </div>
+              )}
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <div className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-4">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     Assigned Team Number
                   </p>
                   <p className="mt-1 text-lg font-black text-[#010D47]">
                     {selection.team_number}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Academic Year: {selection.academic_year || data.academic_year}
                   </p>
                 </div>
                 <div className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-4">
@@ -227,8 +298,63 @@ export default function FacultyGuidePage() {
                   <p className="mt-1 text-sm font-bold text-[#010D47]">
                     {new Date(selection.allocated_at).toLocaleString()}
                   </p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Status:{' '}
+                    <span
+                      className={`font-extrabold ${
+                        approvalStatus === 'APPROVED'
+                          ? 'text-emerald-700'
+                          : approvalStatus === 'REJECTED'
+                          ? 'text-red-700'
+                          : 'text-[#FF6600]'
+                      }`}
+                    >
+                      {approvalStatus === 'APPROVED'
+                        ? 'Approved'
+                        : approvalStatus === 'REJECTED'
+                        ? 'Rejected'
+                        : 'Pending Approval'}
+                    </span>
+                  </p>
                 </div>
               </div>
+
+              {selectionHistory.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#010D47]">
+                    Faculty Selection History
+                  </p>
+                  <div className="space-y-2 text-xs">
+                    {selectionHistory.map((h) => (
+                      <div
+                        key={h.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2"
+                      >
+                        <div>
+                          <span className="font-bold text-[#010D47]">{h.faculty_name}</span>
+                          {h.rejection_reason && (
+                            <span className="ml-2 text-red-700">Reason: {h.rejection_reason}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 text-slate-500">
+                          <span>{new Date(h.created_at).toLocaleString()}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              h.approval_status === 'APPROVED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : h.approval_status === 'REJECTED'
+                                ? 'bg-red-100 text-red-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {h.approval_status}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : !serverAvailable ? (
             /* CASE 2: Faculty Selection Server is OFF */
@@ -358,7 +484,10 @@ export default function FacultyGuidePage() {
                     <button
                       type="button"
                       disabled={!selectedFacultyId || !selectedFaculty?.can_accommodate || submitting}
-                      onClick={() => setConfirmOpen(true)}
+                      onClick={() => {
+                        setMeetingConfirmed(false)
+                        setConfirmOpen(true)
+                      }}
                       className="btn-primary py-2.5 px-6 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {submitting ? (
@@ -380,21 +509,41 @@ export default function FacultyGuidePage() {
 
       <ConfirmDialog
         open={confirmOpen}
-        title="Confirm Faculty Guide Selection?"
-        message={
-          selectedFaculty
-            ? `Are you sure you want to select ${selectedFaculty.name} as the Faculty Guide for Team ${team.team_number}? Once submitted, this selection is locked and cannot be changed.`
-            : ''
-        }
-        confirmLabel="Yes, Submit Selection"
+        title="Confirm Faculty Guide Selection"
+        confirmLabel="Submit Selection"
         cancelLabel="Cancel"
         loading={submitting}
+        confirmDisabled={!meetingConfirmed}
         loadingLabel="Submitting..."
         onCancel={() => {
-          if (!submitting) setConfirmOpen(false)
+          if (!submitting) {
+            setConfirmOpen(false)
+            setMeetingConfirmed(false)
+          }
         }}
         onConfirm={handleConfirmSubmit}
-      />
+      >
+        {selectedFaculty && (
+          <div className="space-y-3 mt-1">
+            <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-[#F5F7FC] p-3.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={meetingConfirmed}
+                onChange={(e) => setMeetingConfirmed(e.target.checked)}
+                className="mt-1 h-4 w-4 rounded border-slate-300 text-[#010D47] focus:ring-[#010D47]"
+              />
+              <span className="text-xs sm:text-sm font-semibold text-[#010D47] leading-relaxed">
+                I confirm that I have personally met{' '}
+                {selectedFaculty.name.startsWith('Dr') ? selectedFaculty.name : `Dr. ${selectedFaculty.name}`},
+                and the faculty has agreed to guide our team and provided us with a project discussion/meeting slot.
+              </span>
+            </label>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              By confirming, I acknowledge that I have discussed the project guidance with the selected faculty.
+            </p>
+          </div>
+        )}
+      </ConfirmDialog>
     </div>
   )
 }

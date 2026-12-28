@@ -15,6 +15,7 @@ from app.schemas import (
     StudentProfileResponse,
     TeamContactUpdateRequest,
     TeamResponse,
+    TeamReviewsSummaryResponse,
     WeeklyActivityItem,
     WeeklyProgressUpdateRequest,
 )
@@ -27,6 +28,7 @@ from app.services.weekly_activity_service import (
     update_student_weekly_progress,
 )
 from app.services.faculty_visit_service import get_student_team_visits
+from app.services.project_review_service import list_student_team_reviews
 from app.services.team_service import (
     get_student_team,
     serialize_team,
@@ -310,3 +312,24 @@ def get_my_team_visit_photo(
         media_type=visit.content_type,
         headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300"},
     )
+
+
+@router.get(
+    "/my-team/reviews",
+    response_model=TeamReviewsSummaryResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_my_team_reviews(
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return list_student_team_reviews(db, student)

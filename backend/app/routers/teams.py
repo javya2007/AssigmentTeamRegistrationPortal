@@ -196,7 +196,12 @@ def submit_faculty_guide_selection(
     student: Student = Depends(get_current_student),
     db: Session = Depends(get_db),
 ):
-    res = select_student_faculty_guide(db, student, payload.faculty_id)
+    res = select_student_faculty_guide(
+        db,
+        student,
+        payload.faculty_id,
+        meeting_confirmed=payload.meeting_confirmed,
+    )
     try:
         team = get_student_team(db, student.id)
         if team is not None:

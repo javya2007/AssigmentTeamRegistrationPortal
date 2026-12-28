@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { ArrowRight, BookOpen, Crown, ExternalLink, Lock, Pencil, ShieldCheck } from 'lucide-react'
 import { api } from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
@@ -33,34 +34,44 @@ export default function TeamStatusPage() {
   const [weeklyDrafts, setWeeklyDrafts] = useState({})
   const [savingActivityId, setSavingActivityId] = useState(null)
   const [teamVisits, setTeamVisits] = useState([])
+  const [teamReviews, setTeamReviews] = useState(null)
   const showRegistrationSuccess = Boolean(location.state?.registrationSuccess)
 
-  useEffect(() => {
-    Promise.all([
-      api.getStudentMyTeam(),
-      api.getStudentWeeklyActivities().catch(() => []),
-      api.getStudentTeamVisits().catch(() => []),
-    ])
-      .then(([res, acts, visits]) => {
-        if (res?.registered && res?.team) {
-          setTeam(res.team)
-          setNotRegistered(false)
-          setWeeklyActivities(Array.isArray(acts) ? acts : [])
-          setTeamVisits(Array.isArray(visits) ? visits : [])
-        } else {
-          setTeam(null)
-          setNotRegistered(true)
-        }
-      })
-      .catch((err) => {
-        if (err?.status === 404) {
-          setNotRegistered(true)
-        } else {
-          setError(err.message || 'Unable to load team status.')
-        }
-      })
-      .finally(() => setLoading(false))
+  const loadTeamStatus = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true)
+    try {
+      const [res, acts, visits, revData] = await Promise.all([
+        api.getStudentMyTeam(),
+        api.getStudentWeeklyActivities().catch(() => []),
+        api.getStudentTeamVisits().catch(() => []),
+        api.getStudentTeamReviews().catch(() => null),
+      ])
+      if (res?.registered && res?.team) {
+        setTeam(res.team)
+        setNotRegistered(false)
+        setWeeklyActivities(Array.isArray(acts) ? acts : [])
+        setTeamVisits(Array.isArray(visits) ? visits : [])
+        setTeamReviews(revData)
+      } else {
+        setTeam(null)
+        setNotRegistered(true)
+      }
+    } catch (err) {
+      if (err?.status === 404) {
+        setNotRegistered(true)
+      } else if (!silent) {
+        setError(err.message || 'Unable to load team status.')
+      }
+    } finally {
+      if (!silent) setLoading(false)
+    }
   }, [])
+
+  useEffect(() => {
+    loadTeamStatus()
+  }, [loadTeamStatus])
+
+  useAutoRefresh(() => loadTeamStatus({ silent: true }), { intervalMs: 60000 })
 
   if (loading) return <TeamDetailsSkeleton />
 
@@ -459,6 +470,49 @@ export default function TeamStatusPage() {
           </div>
 
           {/* Faculty Visit Records Section */}
+          {/* Project Reviews & Progress */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-[#010D47]">
+                Project Reviews &amp; Progress ({teamReviews?.total_reviews || 0})
+              </h2>
+              <span className="rounded-full bg-[#010D47] px-3 py-0.5 text-xs font-bold text-[#00FFFF]">
+                Progress: {teamReviews?.latest_progress_percentage || 0}%
+              </span>
+            </div>
+            <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 transition-all"
+                style={{ width: `${teamReviews?.latest_progress_percentage || 0}%` }}
+              />
+            </div>
+            {!teamReviews?.reviews?.length ? (
+              <p className="text-xs text-slate-500">
+                No project reviews have been recorded by your faculty guide yet.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {teamReviews.reviews.map((r) => (
+                  <div key={r.id} className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3.5 text-xs space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-extrabold text-[#010D47]">
+                        #{r.review_number} • {r.review_stage} ({r.progress_percentage}%)
+                      </span>
+                      <span className="rounded-full bg-white border border-slate-200 px-2.5 py-0.5 text-[10px] font-bold text-[#010D47]">
+                        {r.review_status} • {r.review_date}
+                      </span>
+                    </div>
+                    <p className="text-slate-700">{r.faculty_remarks}</p>
+                    <p className="text-[11px] text-slate-500">
+                      Reviewed by {r.faculty_name}
+                      {r.next_review_date ? ` • Next Review: ${r.next_review_date}` : ''}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
             <h2 className="text-base font-extrabold text-[#010D47]">
               Recorded Faculty Visits ({teamVisits.length})

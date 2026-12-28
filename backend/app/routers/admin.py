@@ -17,10 +17,12 @@ from app.models import (
     Faculty,
     FacultyTeamAllocation,
     FacultyVisit,
+    ProjectReview,
     ProjectTitleSubmission,
     Student,
     StudentImportLog,
     Team,
+    TeamEvaluation,
     TeamMember,
     WeeklyActivity,
 )
@@ -28,8 +30,11 @@ from app.rate_limit import rate_limit
 from app.schemas import (
     AdminDashboardStats,
     AdminEmailOverviewResponse,
+    AdminFacultyAnalyticsRow,
     AdminFacultyApprovalSummary,
+    AdminFacultyMonitoringAnalyticsResponse,
     AdminMonitoringOverviewResponse,
+    AdminProjectStatusBucket,
     AdminRecentVisitItem,
     AdminStudentCreateRequest,
     AdminStudentListItem,
@@ -390,6 +395,268 @@ def get_admin_monitoring_overview(
         teams_with_visits=teams_with_visits,
         teams_without_visits=teams_without_visits,
         recent_visits=recent_visits,
+    )
+
+
+def _derive_team_project_status(
+    team: Team,
+    has_faculty: bool,
+    latest_title: ProjectTitleSubmission | None,
+    latest_eval: TeamEvaluation | None,
+    latest_review: ProjectReview | None,
+) -> tuple[str, str]:
+    """Return (status_key, label) for the 10-stage Project Status Analytics."""
+    if not has_faculty:
+        return ("FACULTY_NOT_SELECTED", "Faculty Not Selected")
+    app_st = (getattr(team, "approval_status", "PENDING") or "PENDING").upper()
+    if app_st == "PENDING":
+        return ("FACULTY_APPROVAL_PENDING", "Faculty Approval Pending")
+    if app_st == "REJECTED":
+        return ("FACULTY_REJECTED", "Faculty Rejected")
+
+    if latest_review is not None:
+        if latest_review.progress_percentage >= 100 or latest_review.review_status == "COMPLETED" and latest_review.review_stage == "Final Review":
+            return ("PROJECT_COMPLETED", "Project Completed")
+        if latest_review.review_status in ("PENDING", "NEEDS_REVISION"):
+            return ("PROJECT_REVIEW_PENDING", "Project Review Pending")
+        return ("PROJECT_IN_PROGRESS", "Project In Progress")
+
+    if latest_eval is not None and (latest_eval.assignment_status or "").upper() == "UNDER_REVIEW":
+        return ("PROJECT_REVIEW_PENDING", "Project Review Pending")
+
+    if latest_title is None:
+        return ("PROJECT_TITLE_NOT_SUBMITTED", "Project Title Not Submitted")
+    t_st = (latest_title.status or "").upper()
+    if t_st in ("PENDING_REVIEW", "RESUBMITTED"):
+        return ("PROJECT_TITLE_PENDING_REVIEW", "Project Title Pending Review")
+    if t_st == "REJECTED":
+        return ("PROJECT_TITLE_REJECTED", "Project Title Rejected")
+    if t_st == "APPROVED":
+        return ("PROJECT_TITLE_APPROVED", "Project Title Approved")
+    return ("PROJECT_TITLE_NOT_SUBMITTED", "Project Title Not Submitted")
+
+
+@router.get(
+    "/faculty-monitoring-analytics",
+    response_model=AdminFacultyMonitoringAnalyticsResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_admin_faculty_monitoring_analytics(
+    academic_year: str | None = Query(default=None),
+    faculty_name: str | None = Query(default=None),
+    department: str | None = Query(default=None),
+    section: str | None = Query(default=None),
+    approval_status: str | None = Query(default=None),
+    meeting_status: str | None = Query(default=None),
+    project_status: str | None = Query(default=None),
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    teams = (
+        db.query(Team)
+        .options(
+            joinedload(Team.members),
+            joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
+        )
+        .all()
+    )
+
+    latest_titles: dict[int, ProjectTitleSubmission] = {}
+    for sub in (
+        db.query(ProjectTitleSubmission)
+        .order_by(ProjectTitleSubmission.version.asc(), ProjectTitleSubmission.id.asc())
+        .all()
+    ):
+        latest_titles[sub.team_id] = sub
+
+    latest_evals: dict[int, TeamEvaluation] = {
+        ev.team_id: ev for ev in db.query(TeamEvaluation).all()
+    }
+
+    latest_reviews: dict[int, ProjectReview] = {}
+    for rev in (
+        db.query(ProjectReview)
+        .order_by(ProjectReview.review_number.asc(), ProjectReview.id.asc())
+        .all()
+    ):
+        latest_reviews[rev.team_id] = rev
+
+    all_faculties = db.query(Faculty).order_by(Faculty.name.asc()).all()
+    faculty_names = sorted({f.name for f in all_faculties if f.name})
+    departments = sorted({f.department for f in all_faculties if f.department})
+
+    filtered_teams = []
+    for t in teams:
+        yr, _, _ = resolve_team_academic_year(t.team_number)
+        if academic_year and academic_year.strip() and yr.lower() != academic_year.strip().lower():
+            continue
+
+        alloc = t.faculty_allocation
+        fac = alloc.faculty if alloc else None
+        if faculty_name and faculty_name.strip():
+            if not fac or fac.name.lower() != faculty_name.strip().lower():
+                continue
+        if department and department.strip():
+            if not fac or (fac.department or "").lower() != department.strip().lower():
+                continue
+        if section and section.strip():
+            sec_target = section.strip().upper()
+            if not any((m.section or "").upper() == sec_target for m in (t.members or [])):
+                continue
+        app_st = (getattr(t, "approval_status", "PENDING") or "PENDING").upper()
+        if approval_status and approval_status.strip():
+            if not fac or app_st != approval_status.strip().upper():
+                continue
+
+        confirmed = bool(getattr(t, "meeting_confirmed_by_student", False))
+        f_meet_st = (getattr(t, "faculty_meeting_status", None) or "AWAITING_VERIFICATION").upper()
+        if meeting_status and meeting_status.strip():
+            ms_target = meeting_status.strip().upper()
+            if ms_target == "CONFIRMED" and not confirmed:
+                continue
+            elif ms_target == "NOT_CONFIRMED" and confirmed:
+                continue
+            elif ms_target in ("AWAITING_VERIFICATION", "COMPLETED", "NOT_COMPLETED") and f_meet_st != ms_target:
+                continue
+
+        p_key, p_label = _derive_team_project_status(
+            t,
+            fac is not None,
+            latest_titles.get(t.id),
+            latest_evals.get(t.id),
+            latest_reviews.get(t.id),
+        )
+        if project_status and project_status.strip():
+            if p_key != project_status.strip().upper():
+                continue
+
+        filtered_teams.append((t, fac, p_key, p_label))
+
+    # Meeting & Approval aggregations
+    allocated_rows = [(t, fac) for (t, fac, _, _) in filtered_teams if fac is not None]
+    total_allocated = len(allocated_rows)
+    teams_confirmed = sum(1 for (t, _) in allocated_rows if getattr(t, "meeting_confirmed_by_student", False))
+    teams_not_meeting = max(0, total_allocated - teams_confirmed)
+    verified_completed = sum(
+        1 for (t, _) in allocated_rows if (getattr(t, "faculty_meeting_status", "") or "").upper() == "COMPLETED"
+    )
+    verified_not_completed = sum(
+        1 for (t, _) in allocated_rows if (getattr(t, "faculty_meeting_status", "") or "").upper() == "NOT_COMPLETED"
+    )
+    awaiting_verification = sum(
+        1
+        for (t, _) in allocated_rows
+        if (getattr(t, "faculty_meeting_status", None) or "AWAITING_VERIFICATION").upper() == "AWAITING_VERIFICATION"
+    )
+
+    meeting_conf_pct = round((teams_confirmed / total_allocated) * 100, 1) if total_allocated else 0.0
+    not_meeting_pct = round((teams_not_meeting / total_allocated) * 100, 1) if total_allocated else 0.0
+
+    pending_approvals = sum(
+        1 for (t, _) in allocated_rows if (getattr(t, "approval_status", "PENDING") or "PENDING").upper() == "PENDING"
+    )
+    approved_teams = sum(
+        1 for (t, _) in allocated_rows if (getattr(t, "approval_status", "PENDING") or "PENDING").upper() == "APPROVED"
+    )
+    rejected_teams = sum(
+        1 for (t, _) in allocated_rows if (getattr(t, "approval_status", "PENDING") or "PENDING").upper() == "REJECTED"
+    )
+
+    fac_map: dict[int, dict] = {}
+    for t, fac in allocated_rows:
+        bucket = fac_map.setdefault(
+            fac.id,
+            {
+                "faculty_id": fac.id,
+                "faculty_name": fac.name,
+                "department": fac.department or "CSE",
+                "total_assigned_teams": 0,
+                "pending_teams": 0,
+                "approved_teams": 0,
+                "rejected_teams": 0,
+            },
+        )
+        bucket["total_assigned_teams"] += 1
+        st = (getattr(t, "approval_status", "PENDING") or "PENDING").upper()
+        if st == "APPROVED":
+            bucket["approved_teams"] += 1
+        elif st == "REJECTED":
+            bucket["rejected_teams"] += 1
+        else:
+            bucket["pending_teams"] += 1
+
+    faculty_rows = []
+    for v in sorted(fac_map.values(), key=lambda x: x["faculty_name"]):
+        tot = v["total_assigned_teams"]
+        pct = round((v["approved_teams"] / tot) * 100, 1) if tot else 0.0
+        faculty_rows.append(AdminFacultyAnalyticsRow(**v, approval_percentage=pct))
+
+    # 10-status project distribution
+    ordered_statuses = [
+        ("FACULTY_NOT_SELECTED", "Faculty Not Selected"),
+        ("FACULTY_APPROVAL_PENDING", "Faculty Approval Pending"),
+        ("FACULTY_REJECTED", "Faculty Rejected"),
+        ("PROJECT_TITLE_NOT_SUBMITTED", "Project Title Not Submitted"),
+        ("PROJECT_TITLE_PENDING_REVIEW", "Project Title Pending Review"),
+        ("PROJECT_TITLE_APPROVED", "Project Title Approved"),
+        ("PROJECT_TITLE_REJECTED", "Project Title Rejected"),
+        ("PROJECT_IN_PROGRESS", "Project In Progress"),
+        ("PROJECT_REVIEW_PENDING", "Project Review Pending"),
+        ("PROJECT_COMPLETED", "Project Completed"),
+    ]
+    status_counts = {k: 0 for k, _ in ordered_statuses}
+    for _, _, p_key, _ in filtered_teams:
+        status_counts[p_key] = status_counts.get(p_key, 0) + 1
+
+    total_projects = len(filtered_teams)
+    dist_buckets = [
+        AdminProjectStatusBucket(
+            status_key=k,
+            label=lbl,
+            count=status_counts.get(k, 0),
+            percentage=round((status_counts.get(k, 0) / total_projects) * 100, 1)
+            if total_projects
+            else 0.0,
+        )
+        for k, lbl in ordered_statuses
+    ]
+
+    return AdminFacultyMonitoringAnalyticsResponse(
+        total_allocated_teams=total_allocated,
+        teams_confirmed_meeting=teams_confirmed,
+        teams_not_meeting=teams_not_meeting,
+        meetings_verified_completed=verified_completed,
+        meetings_verified_not_completed=verified_not_completed,
+        meetings_awaiting_verification=awaiting_verification,
+        meeting_confirmation_percentage=meeting_conf_pct,
+        not_meeting_percentage=not_meeting_pct,
+        total_faculty_allocations=total_allocated,
+        pending_approvals=pending_approvals,
+        approved_teams=approved_teams,
+        rejected_teams=rejected_teams,
+        teams_waiting_new_faculty=rejected_teams,
+        faculty_rows=faculty_rows,
+        total_projects=total_projects,
+        projects_in_progress=status_counts["PROJECT_IN_PROGRESS"],
+        projects_pending_review=(
+            status_counts["PROJECT_TITLE_PENDING_REVIEW"]
+            + status_counts["PROJECT_REVIEW_PENDING"]
+        ),
+        projects_approved=status_counts["PROJECT_TITLE_APPROVED"],
+        projects_rejected=status_counts["PROJECT_TITLE_REJECTED"],
+        completed_projects=status_counts["PROJECT_COMPLETED"],
+        project_status_distribution=dist_buckets,
+        faculty_names=faculty_names,
+        departments=departments,
     )
 
 

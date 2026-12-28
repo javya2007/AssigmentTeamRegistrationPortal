@@ -21,6 +21,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { api } from '../../services/api'
 import AlertBanner from '../../components/AlertBanner'
 import AuthorizedImage from '../../components/AuthorizedImage'
@@ -202,6 +203,8 @@ export default function FacultyDashboardPage() {
 
   const activeSection = location.pathname.includes('/faculty/profile')
     ? 'profile'
+    : location.pathname.includes('/faculty/meetings')
+    ? 'meetings'
     : location.pathname.includes('/faculty/weekly-activities')
     ? 'weekly'
     : location.pathname.includes('/faculty/visits')
@@ -244,6 +247,21 @@ export default function FacultyDashboardPage() {
   })
   const [savingWeekly, setSavingWeekly] = useState(false)
   const [visitsData, setVisitsData] = useState(null)
+  const [meetingFilter, setMeetingFilter] = useState('ALL')
+  const [meetingDrafts, setMeetingDrafts] = useState({})
+  const [savingMeetingId, setSavingMeetingId] = useState(null)
+  const [reviewModalTeam, setReviewModalTeam] = useState(null)
+  const [reviewHistoryData, setReviewHistoryData] = useState(null)
+  const [loadingReviews, setLoadingReviews] = useState(false)
+  const [savingReview, setSavingReview] = useState(false)
+  const [reviewForm, setReviewForm] = useState({
+    review_stage: 'Review 1',
+    review_date: new Date().toISOString().slice(0, 10),
+    review_status: 'COMPLETED',
+    progress_percentage: '25',
+    next_review_date: '',
+    faculty_remarks: '',
+  })
   const [visitTeamId, setVisitTeamId] = useState('')
   const [visitFile, setVisitFile] = useState(null)
   const [visitRemarks, setVisitRemarks] = useState('')
@@ -260,13 +278,15 @@ export default function FacultyDashboardPage() {
   })
   const [savingEval, setSavingEval] = useState(false)
 
-  const loadDashboard = useCallback(async () => {
+  const loadDashboard = useCallback(async ({ silent = false } = {}) => {
     if (!user) {
-      setLoading(false)
+      if (!silent) setLoading(false)
       return
     }
-    setLoading(true)
-    setError('')
+    if (!silent) {
+      setLoading(true)
+      setError('')
+    }
     try {
       const [dashData, teamsData, weeklyRes, visitsRes] = await Promise.all([
         api.getFacultyPortalDashboard(),
@@ -283,15 +303,20 @@ export default function FacultyDashboardPage() {
       setWeeklyData(weeklyRes)
       setVisitsData(visitsRes)
     } catch (err) {
-      setError(err.message || 'Unable to load faculty dashboard.')
+      if (!silent) setError(err.message || 'Unable to load faculty dashboard.')
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [user])
 
   useEffect(() => {
     loadDashboard()
   }, [loadDashboard])
+
+  useAutoRefresh(() => loadDashboard({ silent: true }), {
+    intervalMs: 60000,
+    enabled: Boolean(user),
+  })
 
   useEffect(() => {
     if (!user) return
@@ -607,6 +632,46 @@ export default function FacultyDashboardPage() {
     })
   }
 
+  const openTeamReviews = async (team) => {
+    setReviewModalTeam(team)
+    setLoadingReviews(true)
+    setError('')
+    try {
+      const res = await api.getFacultyTeamReviews(team.team_id)
+      setReviewHistoryData(res)
+    } catch (err) {
+      setError(err.message || 'Unable to load project reviews.')
+    } finally {
+      setLoadingReviews(false)
+    }
+  }
+
+  const handleSubmitReview = async (e) => {
+    e.preventDefault()
+    if (!reviewModalTeam) return
+    setSavingReview(true)
+    setError('')
+    setNotice('')
+    try {
+      await api.submitFacultyTeamReview(reviewModalTeam.team_id, {
+        review_stage: reviewForm.review_stage,
+        review_date: reviewForm.review_date,
+        review_status: reviewForm.review_status,
+        progress_percentage: Number(reviewForm.progress_percentage),
+        next_review_date: reviewForm.next_review_date || null,
+        faculty_remarks: reviewForm.faculty_remarks.trim(),
+      })
+      setNotice(`Project review recorded for Team ${reviewModalTeam.team_number}.`)
+      setReviewForm((f) => ({ ...f, faculty_remarks: '' }))
+      const refreshed = await api.getFacultyTeamReviews(reviewModalTeam.team_id)
+      setReviewHistoryData(refreshed)
+    } catch (err) {
+      setError(err.message || 'Unable to record project review.')
+    } finally {
+      setSavingReview(false)
+    }
+  }
+
   const handleSaveEvaluation = async (e, teamId) => {
     e.preventDefault()
     setError('')
@@ -837,6 +902,236 @@ export default function FacultyDashboardPage() {
           />
         </div>
       )}
+
+      {/* Student Meeting Tracking Section */}
+      {activeSection === 'meetings' && (() => {
+        const meetingCounts = {
+          confirmed: yearFilteredTeams.filter((t) => t.meeting_confirmed_by_student).length,
+          notConfirmed: yearFilteredTeams.filter((t) => !t.meeting_confirmed_by_student).length,
+          awaiting: yearFilteredTeams.filter(
+            (t) => (t.faculty_meeting_status || 'AWAITING_VERIFICATION') === 'AWAITING_VERIFICATION'
+          ).length,
+          completed: yearFilteredTeams.filter((t) => t.faculty_meeting_status === 'COMPLETED').length,
+          notCompleted: yearFilteredTeams.filter((t) => t.faculty_meeting_status === 'NOT_COMPLETED').length,
+        }
+        const visibleMeetingTeams = yearFilteredTeams.filter((t) => {
+          const ms = t.faculty_meeting_status || 'AWAITING_VERIFICATION'
+          if (meetingFilter === 'CONFIRMED') return Boolean(t.meeting_confirmed_by_student)
+          if (meetingFilter === 'NOT_CONFIRMED') return !t.meeting_confirmed_by_student
+          if (meetingFilter === 'AWAITING') return ms === 'AWAITING_VERIFICATION'
+          if (meetingFilter === 'COMPLETED') return ms === 'COMPLETED'
+          if (meetingFilter === 'NOT_COMPLETED') return ms === 'NOT_COMPLETED'
+          return true
+        })
+
+        const getDraft = (t) =>
+          meetingDrafts[t.team_id] || {
+            meeting_date: t.faculty_meeting_date || new Date().toISOString().slice(0, 10),
+            next_meeting_date: t.next_meeting_date || '',
+            remarks: t.faculty_meeting_remarks || '',
+          }
+
+        const handleSaveMeeting = async (t, statusVal) => {
+          const d = getDraft(t)
+          setSavingMeetingId(t.team_id)
+          setError('')
+          setNotice('')
+          try {
+            const res = await api.verifyFacultyTeamMeeting(t.team_id, {
+              status: statusVal,
+              meeting_date: d.meeting_date || null,
+              next_meeting_date: d.next_meeting_date || null,
+              remarks: d.remarks?.trim() || null,
+            })
+            setNotice(res.message)
+            await loadDashboard()
+          } catch (err) {
+            setError(err.message || 'Unable to update meeting verification.')
+          } finally {
+            setSavingMeetingId(null)
+          }
+        }
+
+        return (
+          <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
+            <div>
+              <h2 className="text-base sm:text-lg font-extrabold text-[#010D47]">
+                Student Meeting Tracking
+              </h2>
+              <p className="text-xs text-slate-500">
+                Compare student-reported meeting confirmations with your actual faculty verification.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {[
+                { label: 'Confirmed by Student', val: meetingCounts.confirmed, tone: 'bg-blue-50 border-blue-200 text-blue-800' },
+                { label: 'Not Confirmed', val: meetingCounts.notConfirmed, tone: 'bg-slate-50 border-slate-200 text-slate-700' },
+                { label: 'Awaiting Verification', val: meetingCounts.awaiting, tone: 'bg-amber-50 border-amber-200 text-amber-800' },
+                { label: 'Verified Completed', val: meetingCounts.completed, tone: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+              ].map((c) => (
+                <div key={c.label} className={`rounded-2xl border p-3.5 text-center ${c.tone}`}>
+                  <p className="text-[11px] font-bold uppercase opacity-80">{c.label}</p>
+                  <p className="mt-1 text-xl font-black">{c.val}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+              {[
+                { key: 'ALL', label: `All (${yearFilteredTeams.length})` },
+                { key: 'CONFIRMED', label: `Confirmed by Student (${meetingCounts.confirmed})` },
+                { key: 'NOT_CONFIRMED', label: `Not Confirmed (${meetingCounts.notConfirmed})` },
+                { key: 'AWAITING', label: `Awaiting Verification (${meetingCounts.awaiting})` },
+                { key: 'COMPLETED', label: `Verified Completed (${meetingCounts.completed})` },
+                { key: 'NOT_COMPLETED', label: `Not Completed (${meetingCounts.notCompleted})` },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setMeetingFilter(tab.key)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    meetingFilter === tab.key
+                      ? 'bg-[#010D47] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {visibleMeetingTeams.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                No teams match this meeting tracking filter.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {visibleMeetingTeams.map((t) => {
+                  const d = getDraft(t)
+                  const ms = t.faculty_meeting_status || 'AWAITING_VERIFICATION'
+                  const busy = savingMeetingId === t.team_id
+                  return (
+                    <div
+                      key={t.team_id}
+                      className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-lg bg-[#010D47] px-2.5 py-1 font-mono text-xs font-bold text-[#00FFFF]">
+                            {t.team_number}
+                          </span>
+                          <span className="text-xs font-bold text-[#010D47]">
+                            {t.leader_name} ({t.leader_registration_number})
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                              t.meeting_confirmed_by_student
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {t.meeting_confirmed_by_student
+                              ? 'Student Confirmed Meeting'
+                              : 'Student Not Confirmed'}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                              ms === 'COMPLETED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : ms === 'NOT_COMPLETED'
+                                ? 'bg-red-100 text-red-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            Faculty: {ms.replace('_', ' ')}
+                          </span>
+                        </div>
+                        {t.meeting_confirmed_at && (
+                          <span className="text-[11px] text-slate-500">
+                            Confirmed: {new Date(t.meeting_confirmed_at).toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                            Meeting Date
+                          </label>
+                          <input
+                            type="date"
+                            value={d.meeting_date}
+                            onChange={(e) =>
+                              setMeetingDrafts((prev) => ({
+                                ...prev,
+                                [t.team_id]: { ...d, meeting_date: e.target.value },
+                              }))
+                            }
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                            Next Meeting Date
+                          </label>
+                          <input
+                            type="date"
+                            value={d.next_meeting_date}
+                            onChange={(e) =>
+                              setMeetingDrafts((prev) => ({
+                                ...prev,
+                                [t.team_id]: { ...d, next_meeting_date: e.target.value },
+                              }))
+                            }
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                            Meeting Remarks
+                          </label>
+                          <input
+                            type="text"
+                            value={d.remarks}
+                            onChange={(e) =>
+                              setMeetingDrafts((prev) => ({
+                                ...prev,
+                                [t.team_id]: { ...d, remarks: e.target.value },
+                              }))
+                            }
+                            placeholder="Discussion notes or action items..."
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleSaveMeeting(t, 'COMPLETED')}
+                          className="rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                        >
+                          {busy ? 'Saving...' : 'Mark Meeting Completed'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleSaveMeeting(t, 'NOT_COMPLETED')}
+                          className="rounded-xl bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+                        >
+                          Mark Meeting Not Completed
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )
+      })()}
 
       {/* Weekly Activities Section */}
       {activeSection === 'weekly' && (() => {
@@ -1467,6 +1762,26 @@ export default function FacultyDashboardPage() {
                     >
                       {statusLabel.replace('_', ' ')}
                     </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        team.meeting_confirmed_by_student
+                          ? 'bg-blue-100 text-blue-800'
+                          : 'bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {team.meeting_confirmed_by_student ? 'Meeting Confirmed' : 'Meeting Unconfirmed'}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        team.faculty_meeting_status === 'COMPLETED'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : team.faculty_meeting_status === 'NOT_COMPLETED'
+                          ? 'bg-red-100 text-red-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      Faculty Meeting: {(team.faculty_meeting_status || 'AWAITING_VERIFICATION').replace('_', ' ')}
+                    </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2.5">
                     <p className="text-xs text-slate-500">
@@ -1579,6 +1894,15 @@ export default function FacultyDashboardPage() {
                           </button>
                         </div>
                       )}
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openTeamReviews(team)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#010D47]/30 bg-white px-3 py-1 text-[11px] font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
+                        >
+                          Submit Review / View Reviews
+                        </button>
+                      </div>
                     </div>
                   )
                 })()}
@@ -1952,6 +2276,164 @@ export default function FacultyDashboardPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Project Review & Progress History Modal */}
+      {reviewModalTeam && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#010D47]/60 p-4">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-[#010D47]">
+                  Project Reviews &amp; Progress — Team {reviewModalTeam.team_number}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {reviewModalTeam.project_title?.current_title || 'Project Title Pending'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewModalTeam(null)
+                  setReviewHistoryData(null)
+                }}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            {reviewHistoryData && (
+              <div className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-bold text-[#010D47]">
+                  <span>Overall Project Progress</span>
+                  <span>{reviewHistoryData.latest_progress_percentage}%</span>
+                </div>
+                <div className="h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-600 transition-all"
+                    style={{ width: `${reviewHistoryData.latest_progress_percentage}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmitReview} className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <p className="text-xs font-extrabold uppercase text-[#010D47]">Record New Review</p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Review Stage *</label>
+                  <select
+                    value={reviewForm.review_stage}
+                    onChange={(e) => setReviewForm((f) => ({ ...f, review_stage: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value="Review 1">Review 1</option>
+                    <option value="Review 2">Review 2</option>
+                    <option value="Review 3">Review 3</option>
+                    <option value="Final Review">Final Review</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Review Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={reviewForm.review_date}
+                    onChange={(e) => setReviewForm((f) => ({ ...f, review_date: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Review Status *</label>
+                  <select
+                    value={reviewForm.review_status}
+                    onChange={(e) => setReviewForm((f) => ({ ...f, review_status: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value="COMPLETED">Completed</option>
+                    <option value="APPROVED">Approved</option>
+                    <option value="IN_PROGRESS">In Progress</option>
+                    <option value="NEEDS_REVISION">Needs Revision</option>
+                    <option value="PENDING">Pending</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Progress % (0–100) *</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    required
+                    value={reviewForm.progress_percentage}
+                    onChange={(e) => setReviewForm((f) => ({ ...f, progress_percentage: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Next Review Date</label>
+                  <input
+                    type="date"
+                    value={reviewForm.next_review_date}
+                    onChange={(e) => setReviewForm((f) => ({ ...f, next_review_date: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Faculty Remarks *</label>
+                  <textarea
+                    rows={2}
+                    required
+                    minLength={3}
+                    value={reviewForm.faculty_remarks}
+                    onChange={(e) => setReviewForm((f) => ({ ...f, faculty_remarks: e.target.value }))}
+                    placeholder="Feedback, evaluation comments, and next review expectations..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingReview}
+                  className="btn-primary py-2 px-4 text-xs"
+                >
+                  {savingReview ? 'Saving Review...' : 'Save Review Record'}
+                </button>
+              </div>
+            </form>
+
+            <div className="space-y-2">
+              <p className="text-xs font-extrabold uppercase text-[#010D47]">
+                Review History ({reviewHistoryData?.total_reviews || 0})
+              </p>
+              {loadingReviews ? (
+                <p className="text-xs text-slate-500">Loading review history...</p>
+              ) : !reviewHistoryData?.reviews?.length ? (
+                <p className="text-xs text-slate-500">No project reviews recorded yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {reviewHistoryData.reviews.map((r) => (
+                    <div key={r.id} className="rounded-xl border border-slate-200 p-3 text-xs space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-extrabold text-[#010D47]">
+                          #{r.review_number} • {r.review_stage} ({r.progress_percentage}%)
+                        </span>
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-[#010D47]">
+                          {r.review_status} • {r.review_date}
+                        </span>
+                      </div>
+                      <p className="text-slate-700">{r.faculty_remarks}</p>
+                      {r.next_review_date && (
+                        <p className="text-[11px] text-slate-500">Next Review Date: {r.next_review_date}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

@@ -18,16 +18,21 @@ from app.schemas import (
     FacultyClearAssignedTeamsRequest,
     FacultyClearAssignedTeamsResponse,
     FacultyLoginRequest,
+    FacultyMeetingVerifyRequest,
+    FacultyMeetingVerifyResponse,
     FacultyPortalDashboardResponse,
     FacultyVisitItem,
     FacultyVisitsResponse,
     FacultyWeeklyActivitiesResponse,
+    ProjectReviewCreateRequest,
+    ProjectReviewItem,
     ProjectTitleRejectRequest,
     ProjectTitleSummary,
     TeamApprovalDecisionResponse,
     TeamEvaluationItem,
     TeamEvaluationUpdateRequest,
     TeamRejectRequest,
+    TeamReviewsSummaryResponse,
     WeeklyActivityCreateRequest,
     WeeklyActivityItem,
     WeeklyActivityUpdateRequest,
@@ -39,6 +44,11 @@ from app.services.faculty_service import (
     get_faculty_portal_dashboard,
     serialize_faculty_account,
     upsert_faculty_team_evaluation,
+    verify_faculty_team_meeting,
+)
+from app.services.project_review_service import (
+    create_faculty_project_review,
+    list_faculty_team_reviews,
 )
 from app.services.project_title_service import review_faculty_project_title
 from app.services.weekly_activity_service import (
@@ -521,3 +531,72 @@ def update_faculty_team_evaluation(
     db: Session = Depends(get_db),
 ):
     return upsert_faculty_team_evaluation(db, faculty_account, team_id, payload)
+
+
+@router.post(
+    "/my-teams/{team_id}/meeting",
+    response_model=FacultyMeetingVerifyResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_approval_write",
+                60,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def verify_faculty_team_meeting_endpoint(
+    team_id: int,
+    payload: FacultyMeetingVerifyRequest,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return verify_faculty_team_meeting(db, faculty_account, team_id, payload)
+
+
+@router.get(
+    "/my-teams/{team_id}/reviews",
+    response_model=TeamReviewsSummaryResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_faculty_team_reviews(
+    team_id: int,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return list_faculty_team_reviews(db, faculty_account, team_id)
+
+
+@router.post(
+    "/my-teams/{team_id}/reviews",
+    response_model=ProjectReviewItem,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_evaluation_write",
+                60,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def submit_faculty_team_review(
+    team_id: int,
+    payload: ProjectReviewCreateRequest,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return create_faculty_project_review(db, faculty_account, team_id, payload)

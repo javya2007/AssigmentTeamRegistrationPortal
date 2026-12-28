@@ -364,6 +364,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getStudentTeamVisits: () => request('/api/student/my-team/visits'),
+  getStudentTeamReviews: () => request('/api/student/my-team/reviews'),
   getStudentVisitPhotoPath: (visitId) => `/api/student/my-team/visits/${visitId}/photo`,
   verifyTeamMember: (registration_number, student_name = null, expected_group = null) =>
     request('/api/teams/verify-member', {
@@ -389,6 +390,14 @@ export const api = {
   // Admin
   getAdminStats: () => request('/api/admin/stats'),
   getAdminMonitoringOverview: () => request('/api/admin/monitoring-overview'),
+  getAdminFacultyMonitoringAnalytics: (filters = {}) => {
+    const params = new URLSearchParams()
+    Object.entries(filters).forEach(([k, v]) => {
+      if (v) params.set(k, v)
+    })
+    const qs = params.toString()
+    return request(`/api/admin/faculty-monitoring-analytics${qs ? `?${qs}` : ''}`)
+  },
   getAdminStudents: ({ search = '', section = '', status = '', page = null, page_size = 25 } = {}) => {
     const params = new URLSearchParams()
     if (search) params.set('search', search)
@@ -555,10 +564,10 @@ export const api = {
 
   // Student Faculty Guide Selection
   getFacultyGuideStatus: () => request('/api/teams/faculty-guide'),
-  selectFacultyGuide: (faculty_id) =>
+  selectFacultyGuide: (faculty_id, meeting_confirmed = false) =>
     request('/api/teams/faculty-guide', {
       method: 'POST',
-      body: JSON.stringify({ faculty_id }),
+      body: JSON.stringify({ faculty_id, meeting_confirmed }),
       timeoutMs: 30000,
     }),
 
@@ -754,6 +763,17 @@ export const api = {
     request(`/api/faculty/my-teams/${teamId}/reject`, {
       method: 'POST',
       body: JSON.stringify({ rejection_reason }),
+    }),
+  verifyFacultyTeamMeeting: (teamId, payload) =>
+    request(`/api/faculty/my-teams/${teamId}/meeting`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getFacultyTeamReviews: (teamId) => request(`/api/faculty/my-teams/${teamId}/reviews`),
+  submitFacultyTeamReview: (teamId, payload) =>
+    request(`/api/faculty/my-teams/${teamId}/reviews`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   approveFacultyTeamTitle: (teamId) =>
     request(`/api/faculty/my-teams/${teamId}/title/approve`, {

@@ -1048,8 +1048,33 @@ class FacultyAllocatedTeamItem(BaseModel):
     allocated_by: str
     allocated_at: datetime
     submitted_at: datetime
+    meeting_confirmed_by_student: bool = False
+    meeting_confirmed_at: datetime | None = None
+    faculty_meeting_status: str = "AWAITING_VERIFICATION"
+    faculty_meeting_remarks: str | None = None
+    faculty_meeting_date: date | None = None
+    next_meeting_date: date | None = None
+    faculty_meeting_verified_at: datetime | None = None
     project_title: "ProjectTitleSummary | None" = None
     members: list[TeamMemberResponse] = []
+
+
+class FacultyMeetingVerifyRequest(BaseModel):
+    status: str = Field(..., pattern="^(COMPLETED|NOT_COMPLETED)$")
+    remarks: str | None = Field(default=None, max_length=1500)
+    meeting_date: date | None = None
+    next_meeting_date: date | None = None
+
+
+class FacultyMeetingVerifyResponse(BaseModel):
+    ok: bool = True
+    message: str
+    team_id: int
+    faculty_meeting_status: str
+    faculty_meeting_date: date | None = None
+    next_meeting_date: date | None = None
+    faculty_meeting_remarks: str | None = None
+    faculty_meeting_verified_at: datetime | None = None
 
 
 class FacultyDetailResponse(FacultySummaryItem):
@@ -1273,29 +1298,58 @@ class FacultySlotsImportResponse(BaseModel):
     excluded_no_slots_names: list[str] = []
 
 
+class FacultySelectionHistoryItem(BaseModel):
+    id: int
+    faculty_id: int
+    faculty_name: str
+    faculty_department: str | None = None
+    faculty_designation: str | None = None
+    selected_by_reg: str
+    meeting_confirmed: bool = False
+    meeting_confirmed_at: datetime | None = None
+    approval_status: str = "PENDING"
+    rejection_reason: str | None = None
+    decided_at: datetime | None = None
+    created_at: datetime
+
+
 class FacultyGuideSelectionInfo(BaseModel):
     team_number: str
     team_size: int
+    academic_year: str = "III Year"
     faculty_id: int
     faculty_name: str
     faculty_department: str
     faculty_designation: str | None = None
     allocated_at: datetime
+    approval_status: str = "PENDING"
+    rejection_reason: str | None = None
+    approved_at: datetime | None = None
+    rejected_at: datetime | None = None
+    meeting_confirmed: bool = False
+    meeting_confirmed_at: datetime | None = None
+    faculty_meeting_status: str = "AWAITING_VERIFICATION"
+    faculty_meeting_date: date | None = None
+    next_meeting_date: date | None = None
+    faculty_meeting_remarks: str | None = None
     members: list[TeamMemberResponse] = []
 
 
 class StudentFacultyGuideStatusResponse(BaseModel):
     server_available: bool
     already_selected: bool
+    can_choose_another_faculty: bool = False
     academic_year: str = "III Year"
     message: str | None = None
     team: TeamResponse
     selection: FacultyGuideSelectionInfo | None = None
+    selection_history: list[FacultySelectionHistoryItem] = []
     faculties: list[FacultyGuideOptionItem] = []
 
 
 class StudentFacultyGuideSelectRequest(BaseModel):
     faculty_id: int = Field(..., ge=1)
+    meeting_confirmed: bool = False
 
 
 class StudentFacultyGuideSelectResponse(BaseModel):
@@ -1697,3 +1751,94 @@ class AdminMonitoringOverviewResponse(BaseModel):
     teams_with_visits: int = 0
     teams_without_visits: int = 0
     recent_visits: list[AdminRecentVisitItem] = []
+
+
+class AdminFacultyAnalyticsRow(BaseModel):
+    faculty_id: int
+    faculty_name: str
+    department: str
+    total_assigned_teams: int = 0
+    pending_teams: int = 0
+    approved_teams: int = 0
+    rejected_teams: int = 0
+    approval_percentage: float = 0.0
+
+
+class AdminProjectStatusBucket(BaseModel):
+    status_key: str
+    label: str
+    count: int = 0
+    percentage: float = 0.0
+
+
+class AdminFacultyMonitoringAnalyticsResponse(BaseModel):
+    # Meeting analytics
+    total_allocated_teams: int = 0
+    teams_confirmed_meeting: int = 0
+    teams_not_meeting: int = 0
+    meetings_verified_completed: int = 0
+    meetings_verified_not_completed: int = 0
+    meetings_awaiting_verification: int = 0
+    meeting_confirmation_percentage: float = 0.0
+    not_meeting_percentage: float = 0.0
+    # Faculty approval analytics
+    total_faculty_allocations: int = 0
+    pending_approvals: int = 0
+    approved_teams: int = 0
+    rejected_teams: int = 0
+    teams_waiting_new_faculty: int = 0
+    faculty_rows: list[AdminFacultyAnalyticsRow] = []
+    # Project status analytics
+    total_projects: int = 0
+    projects_in_progress: int = 0
+    projects_pending_review: int = 0
+    projects_approved: int = 0
+    projects_rejected: int = 0
+    completed_projects: int = 0
+    project_status_distribution: list[AdminProjectStatusBucket] = []
+    # Filter options
+    faculty_names: list[str] = []
+    departments: list[str] = []
+
+
+class ProjectReviewCreateRequest(BaseModel):
+    review_stage: str = Field(..., pattern="^(Review 1|Review 2|Review 3|Final Review)$")
+    review_date: date
+    review_status: str = Field(
+        default="COMPLETED",
+        pattern="^(PENDING|IN_PROGRESS|APPROVED|NEEDS_REVISION|COMPLETED)$",
+    )
+    faculty_remarks: str = Field(..., min_length=3, max_length=2000)
+    progress_percentage: int = Field(..., ge=0, le=100)
+    next_review_date: date | None = None
+
+    @field_validator("faculty_remarks")
+    @classmethod
+    def clean_remarks(cls, v: str) -> str:
+        cleaned = " ".join((v or "").strip().split())
+        if len(cleaned) < 3:
+            raise ValueError("Faculty remarks must be at least 3 characters.")
+        return cleaned
+
+
+class ProjectReviewItem(BaseModel):
+    id: int
+    team_id: int
+    team_number: str
+    faculty_id: int
+    faculty_name: str
+    project_title: str
+    review_stage: str
+    review_number: int
+    review_date: date
+    review_status: str
+    faculty_remarks: str
+    progress_percentage: int
+    next_review_date: date | None = None
+    created_at: datetime
+
+
+class TeamReviewsSummaryResponse(BaseModel):
+    latest_progress_percentage: int = 0
+    total_reviews: int = 0
+    reviews: list[ProjectReviewItem] = []

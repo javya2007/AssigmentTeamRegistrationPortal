@@ -159,6 +159,33 @@ class Team(Base):
         DateTime(timezone=True), nullable=True
     )
     updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    meeting_confirmed_by_student: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    meeting_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    meeting_confirmed_faculty_id: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    meeting_confirmed_by_reg: Mapped[str | None] = mapped_column(
+        String(64), nullable=True
+    )
+    faculty_meeting_status: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False,
+        default="AWAITING_VERIFICATION",
+        server_default=text("'AWAITING_VERIFICATION'"),
+    )
+    faculty_meeting_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    faculty_meeting_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    next_meeting_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    faculty_meeting_verified_by: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    faculty_meeting_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     leader: Mapped["Student"] = relationship(back_populates="led_team")
     members: Mapped[list["TeamMember"]] = relationship(
@@ -1003,3 +1030,96 @@ class FacultyVisit(Base):
 
     faculty: Mapped["Faculty"] = relationship()
     team: Mapped["Team"] = relationship()
+
+
+class FacultySelectionHistory(Base):
+    __tablename__ = "faculty_selection_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    faculty_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    selected_by_reg: Mapped[str] = mapped_column(String(64), nullable=False)
+    meeting_confirmed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    meeting_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    approval_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="PENDING", server_default=text("'PENDING'")
+    )
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_by_faculty_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    team: Mapped["Team"] = relationship()
+    faculty: Mapped["Faculty"] = relationship(foreign_keys=[faculty_id])
+
+
+class ProjectReview(Base):
+    __tablename__ = "project_reviews"
+    __table_args__ = (
+        CheckConstraint(
+            "progress_percentage BETWEEN 0 AND 100",
+            name="ck_project_reviews_progress_pct",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    faculty_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_title: Mapped[str] = mapped_column(String(300), nullable=False)
+    review_stage: Mapped[str] = mapped_column(String(30), nullable=False)
+    review_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    review_date: Mapped[date] = mapped_column(Date, nullable=False)
+    review_status: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="COMPLETED", server_default=text("'COMPLETED'")
+    )
+    faculty_remarks: Mapped[str] = mapped_column(Text, nullable=False)
+    progress_percentage: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    next_review_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    team: Mapped["Team"] = relationship()
+    faculty: Mapped["Faculty"] = relationship()
+
+
+class PortalAuditLog(Base):
+    __tablename__ = "portal_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    actor_role: Mapped[str] = mapped_column(String(20), nullable=False)
+    actor_identifier: Mapped[str] = mapped_column(String(120), nullable=False)
+    action: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    team_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

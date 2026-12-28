@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
+  CalendarCheck,
   Camera,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +19,7 @@ import Footer from './Footer'
 
 const NAV_ITEMS = [
   { to: '/faculty/assigned-teams', label: 'My Assigned Teams', icon: Users },
+  { to: '/faculty/meetings', label: 'Meeting Tracking', icon: CalendarCheck },
   { to: '/faculty/weekly-activities', label: 'Weekly Activities', icon: ClipboardList },
   { to: '/faculty/visits', label: 'Visit Tracking', icon: Camera },
   { to: '/faculty/profile', label: 'Profile & Security', icon: ShieldCheck },

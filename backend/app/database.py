@@ -317,6 +317,48 @@ def ensure_faculty_visits_schema(target_engine=None) -> None:
         logging.getLogger(__name__).exception("ensure_faculty_visits_schema check failed")
 
 
+def ensure_faculty_workflow_v2_schema(target_engine=None) -> None:
+    """Idempotently add team meeting/confirmation columns and v2 tables."""
+    eng = target_engine or engine
+    import_all_models()
+    from app.models import FacultySelectionHistory, PortalAuditLog, ProjectReview
+
+    try:
+        with eng.begin() as conn:
+            insp = inspect(conn)
+            team_cols = {c["name"] for c in insp.get_columns("teams")}
+            col_ddl = [
+                ("meeting_confirmed_by_student", "BOOLEAN NOT NULL DEFAULT false"),
+                ("meeting_confirmed_at", "TIMESTAMP WITH TIME ZONE"),
+                ("meeting_confirmed_faculty_id", "INTEGER"),
+                ("meeting_confirmed_by_reg", "VARCHAR(64)"),
+                (
+                    "faculty_meeting_status",
+                    "VARCHAR(30) NOT NULL DEFAULT 'AWAITING_VERIFICATION'",
+                ),
+                ("faculty_meeting_remarks", "TEXT"),
+                ("faculty_meeting_date", "DATE"),
+                ("next_meeting_date", "DATE"),
+                ("faculty_meeting_verified_by", "INTEGER"),
+                ("faculty_meeting_verified_at", "TIMESTAMP WITH TIME ZONE"),
+            ]
+            for col_name, ddl in col_ddl:
+                if col_name not in team_cols:
+                    conn.execute(text(f"ALTER TABLE teams ADD COLUMN {col_name} {ddl}"))
+
+            Base.metadata.create_all(
+                bind=conn,
+                tables=[
+                    FacultySelectionHistory.__table__,
+                    ProjectReview.__table__,
+                    PortalAuditLog.__table__,
+                ],
+                checkfirst=True,
+            )
+    except Exception:
+        logging.getLogger(__name__).exception("ensure_faculty_workflow_v2_schema check failed")
+
+
 _SCHEMA_CHECK_TTL_SECONDS = 30.0
 _last_schema_ok_at: float = 0.0
 _last_schema_missing: list[str] = list(REQUIRED_TABLES)

@@ -4,10 +4,12 @@ export default function ConfirmDialog({
   open,
   title,
   message,
+  children,
   confirmLabel,
   confirmText,
   cancelLabel = 'Cancel',
   loading = false,
+  confirmDisabled = false,
   loadingLabel = 'Submitting...',
   onConfirm,
   onCancel,
@@ -29,7 +31,8 @@ export default function ConfirmDialog({
             </div>
             <h3 className="text-base sm:text-lg font-bold text-[#010D47]">{title}</h3>
           </div>
-          <p className="text-sm text-slate-600 leading-relaxed">{message}</p>
+          {message && <p className="text-sm text-slate-600 leading-relaxed">{message}</p>}
+          {children}
         </div>
         <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 sm:gap-3 bg-[#F5F7FC] px-5 py-3.5 sm:px-6 sm:py-4 border-t border-slate-200">
           <button
@@ -42,9 +45,9 @@ export default function ConfirmDialog({
           </button>
           <button
             type="button"
-            disabled={loading}
+            disabled={loading || confirmDisabled}
             onClick={onConfirm}
-            className="btn-primary w-full sm:w-auto py-2 px-4 text-xs sm:text-sm"
+            className="btn-primary w-full sm:w-auto py-2 px-4 text-xs sm:text-sm disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading ? loadingLabel : finalConfirmLabel}
           </button>

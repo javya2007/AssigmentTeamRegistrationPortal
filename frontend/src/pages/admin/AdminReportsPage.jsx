@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react'
 import { api } from '../../services/api'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { ReportsGridSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
 
@@ -86,6 +87,42 @@ const REPORT_CARDS = [
     statKey: 'total_teams',
     statLabel: 'Teams',
   },
+  {
+    filename: 'Faculty_Meeting_Report.xlsx',
+    title: '9. Faculty Meeting Report',
+    description:
+      'Student-reported meeting confirmations vs. faculty meeting verification status, dates, and remarks.',
+    icon: UserCheck,
+    statKey: 'total_teams',
+    statLabel: 'Teams',
+  },
+  {
+    filename: 'Faculty_Approval_Report.xlsx',
+    title: '10. Faculty Approval Report',
+    description:
+      'Team-level faculty approval status (Pending / Approved / Rejected), rejection reasons, and allocation timestamps.',
+    icon: ShieldCheck,
+    statKey: 'total_teams',
+    statLabel: 'Teams',
+  },
+  {
+    filename: 'Project_Progress_Report.xlsx',
+    title: '11. Project Progress Report',
+    description:
+      'Project titles, title approval statuses, latest review stage, and review completion percentages.',
+    icon: FileSpreadsheet,
+    statKey: 'total_teams',
+    statLabel: 'Teams',
+  },
+  {
+    filename: 'Faculty_Wise_Team_Allocation_Report.xlsx',
+    title: '12. Faculty-Wise Team Allocation',
+    description:
+      'Allocated teams grouped by faculty member with department, academic year, leader, and approval status.',
+    icon: Users,
+    statKey: 'total_teams',
+    statLabel: 'Teams',
+  },
 ]
 
 export default function AdminReportsPage() {
@@ -101,6 +138,15 @@ export default function AdminReportsPage() {
       .catch(() => {})
       .finally(() => setLoading(false))
   }, [])
+
+  useAutoRefresh(
+    () =>
+      api
+        .getAdminStats()
+        .then((data) => setStats(data))
+        .catch(() => {}),
+    { intervalMs: 60000 }
+  )
 
   const handleDownloadSingle = async (filename) => {
     setError('')

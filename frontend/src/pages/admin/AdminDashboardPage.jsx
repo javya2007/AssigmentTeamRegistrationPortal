@@ -18,7 +18,8 @@ import {
   Users,
 } from 'lucide-react'
 import { api } from '../../services/api'
-import { EMAIL_REGEX, normalizeEmail } from '../../services/validation'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
+import { EMAIL_REGEX, normalizeEmail, ALL_SECTIONS } from '../../services/validation'
 import { AdminDashboardSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
 import ConfirmDialog from '../../components/ConfirmDialog'
@@ -26,6 +27,16 @@ import ConfirmDialog from '../../components/ConfirmDialog'
 export default function AdminDashboardPage() {
   const [stats, setStats] = useState(null)
   const [monitoring, setMonitoring] = useState(null)
+  const [facultyAnalytics, setFacultyAnalytics] = useState(null)
+  const [analyticsFilters, setAnalyticsFilters] = useState({
+    academic_year: '',
+    faculty_name: '',
+    department: '',
+    section: '',
+    approval_status: '',
+    meeting_status: '',
+    project_status: '',
+  })
   const [facultyOverview, setFacultyOverview] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -41,23 +52,29 @@ export default function AdminDashboardPage() {
   const [serverFeedback, setServerFeedback] = useState(null)
   const [confirmStopTarget, setConfirmStopTarget] = useState(null)
 
-  const loadStats = useCallback(() => {
-    setLoading(true)
-    Promise.all([
+  const loadStats = useCallback(({ silent = false } = {}) => {
+    if (!silent) setLoading(true)
+    return Promise.all([
       api.getAdminStats(),
       api.getAdminMonitoringOverview().catch(() => null),
+      api.getAdminFacultyMonitoringAnalytics(analyticsFilters).catch(() => null),
       api.getFacultyOverview().catch(() => null),
       api.getAdminServerStatus().catch(() => null),
     ])
-      .then(([stData, monData, facData, srvData]) => {
+      .then(([stData, monData, faData, facData, srvData]) => {
         setStats(stData)
         if (monData) setMonitoring(monData)
+        if (faData) setFacultyAnalytics(faData)
         setFacultyOverview(facData)
         if (srvData) setServerStatus(srvData)
       })
-      .catch((err) => setError(err.message || 'Failed to load dashboard statistics.'))
-      .finally(() => setLoading(false))
-  }, [])
+      .catch((err) => {
+        if (!silent) setError(err.message || 'Failed to load dashboard statistics.')
+      })
+      .finally(() => {
+        if (!silent) setLoading(false)
+      })
+  }, [analyticsFilters])
 
   const refreshServerStatus = async () => {
     const srvData = await api.getAdminServerStatus().catch(() => null)
@@ -123,6 +140,8 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     loadStats()
   }, [loadStats])
+
+  useAutoRefresh(() => loadStats({ silent: true }), { intervalMs: 60000 })
 
   const handleRetryFailedEmails = async () => {
     setRetryingEmails(true)
@@ -685,6 +704,272 @@ export default function AdminDashboardPage() {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Faculty & Project Monitoring Dashboard */}
+      {facultyAnalytics && (
+        <div className="portal-card p-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-extrabold text-[#010D47]">
+                Faculty &amp; Project Monitoring Dashboard
+              </h2>
+              <p className="text-xs text-slate-500">
+                Live PostgreSQL analytics for student meeting confirmations, faculty verifications, approvals, and 10-stage project progress.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setAnalyticsFilters({
+                  academic_year: '',
+                  faculty_name: '',
+                  department: '',
+                  section: '',
+                  approval_status: '',
+                  meeting_status: '',
+                  project_status: '',
+                })
+              }
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
+            >
+              Reset Filters
+            </button>
+          </div>
+
+          {/* Admin Analytics Filters */}
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
+            <select
+              value={analyticsFilters.academic_year}
+              onChange={(e) => setAnalyticsFilters((f) => ({ ...f, academic_year: e.target.value }))}
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-[#010D47]"
+            >
+              <option value="">All Years</option>
+              <option value="Second Year">2nd Year (25CSE)</option>
+              <option value="Third Year">3rd Year (24CSE)</option>
+            </select>
+            <select
+              value={analyticsFilters.faculty_name}
+              onChange={(e) => setAnalyticsFilters((f) => ({ ...f, faculty_name: e.target.value }))}
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-[#010D47]"
+            >
+              <option value="">All Faculty</option>
+              {(facultyAnalytics.faculty_names || []).map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </select>
+            <select
+              value={analyticsFilters.department}
+              onChange={(e) => setAnalyticsFilters((f) => ({ ...f, department: e.target.value }))}
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-[#010D47]"
+            >
+              <option value="">All Departments</option>
+              {(facultyAnalytics.departments || []).map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+            <select
+              value={analyticsFilters.section}
+              onChange={(e) => setAnalyticsFilters((f) => ({ ...f, section: e.target.value }))}
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-[#010D47]"
+            >
+              <option value="">All Sections</option>
+              {ALL_SECTIONS.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+            <select
+              value={analyticsFilters.approval_status}
+              onChange={(e) => setAnalyticsFilters((f) => ({ ...f, approval_status: e.target.value }))}
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-[#010D47]"
+            >
+              <option value="">All Approvals</option>
+              <option value="PENDING">Pending</option>
+              <option value="APPROVED">Approved</option>
+              <option value="REJECTED">Rejected</option>
+            </select>
+            <select
+              value={analyticsFilters.meeting_status}
+              onChange={(e) => setAnalyticsFilters((f) => ({ ...f, meeting_status: e.target.value }))}
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-[#010D47]"
+            >
+              <option value="">All Meetings</option>
+              <option value="CONFIRMED">Student Confirmed</option>
+              <option value="NOT_CONFIRMED">Student Not Confirmed</option>
+              <option value="AWAITING_VERIFICATION">Awaiting Verification</option>
+              <option value="COMPLETED">Verified Completed</option>
+              <option value="NOT_COMPLETED">Verified Not Completed</option>
+            </select>
+            <select
+              value={analyticsFilters.project_status}
+              onChange={(e) => setAnalyticsFilters((f) => ({ ...f, project_status: e.target.value }))}
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-[#010D47]"
+            >
+              <option value="">All Project Statuses</option>
+              {(facultyAnalytics.project_status_distribution || []).map((b) => (
+                <option key={b.status_key} value={b.status_key}>{b.label}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* 1. Meeting Analytics */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-extrabold uppercase tracking-wide text-[#010D47]">
+              1. Meeting Analytics
+            </h3>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              {[
+                { label: 'Total Allocated Teams', val: facultyAnalytics.total_allocated_teams, tone: 'bg-[#F5F7FC] border-slate-200 text-[#010D47]' },
+                { label: 'Teams Confirmed Meeting', val: `${facultyAnalytics.teams_confirmed_meeting} (${facultyAnalytics.meeting_confirmation_percentage}%)`, tone: 'bg-blue-50 border-blue-200 text-blue-800' },
+                { label: 'Teams Not Meeting', val: `${facultyAnalytics.teams_not_meeting} (${facultyAnalytics.not_meeting_percentage}%)`, tone: 'bg-red-50 border-red-200 text-red-800' },
+                { label: 'Meetings Verified by Faculty', val: facultyAnalytics.meetings_verified_completed, tone: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+                { label: 'Awaiting Verification', val: facultyAnalytics.meetings_awaiting_verification, tone: 'bg-amber-50 border-amber-200 text-amber-800' },
+              ].map((c) => (
+                <div key={c.label} className={`rounded-2xl border p-3.5 ${c.tone}`}>
+                  <p className="text-[11px] font-bold uppercase opacity-80">{c.label}</p>
+                  <p className="mt-1 text-xl font-black">{c.val}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200 p-4 flex items-center gap-5">
+                <svg viewBox="0 0 36 36" className="h-24 w-24 shrink-0 -rotate-90">
+                  <circle cx="18" cy="18" r="15.915" fill="none" stroke="#e2e8f0" strokeWidth="3.5" />
+                  <circle
+                    cx="18"
+                    cy="18"
+                    r="15.915"
+                    fill="none"
+                    stroke="#0284c7"
+                    strokeWidth="3.5"
+                    strokeDasharray={`${facultyAnalytics.meeting_confirmation_percentage} ${100 - facultyAnalytics.meeting_confirmation_percentage}`}
+                  />
+                </svg>
+                <div className="space-y-1 text-xs">
+                  <p className="font-extrabold text-[#010D47]">
+                    Student-Reported Meeting Confirmation: {facultyAnalytics.meeting_confirmation_percentage}%
+                  </p>
+                  <p className="text-slate-600">
+                    Not Confirmed: {facultyAnalytics.not_meeting_percentage}%
+                  </p>
+                  <p className="text-emerald-700 font-semibold">
+                    Faculty-Verified Completed: {facultyAnalytics.meetings_verified_completed} team(s)
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 p-4 space-y-2.5 justify-center flex flex-col text-xs">
+                <div>
+                  <div className="flex justify-between font-bold text-blue-800 mb-1">
+                    <span>Student-Reported Confirmed</span>
+                    <span>{facultyAnalytics.meeting_confirmation_percentage}%</span>
+                  </div>
+                  <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full bg-blue-600" style={{ width: `${facultyAnalytics.meeting_confirmation_percentage}%` }} />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between font-bold text-red-700 mb-1">
+                    <span>Not Meeting / Unconfirmed</span>
+                    <span>{facultyAnalytics.not_meeting_percentage}%</span>
+                  </div>
+                  <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full bg-red-500" style={{ width: `${facultyAnalytics.not_meeting_percentage}%` }} />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Faculty Approval Analytics */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-extrabold uppercase tracking-wide text-[#010D47]">
+              2. Faculty Approval Analytics
+            </h3>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              {[
+                { label: 'Total Allocations', val: facultyAnalytics.total_faculty_allocations },
+                { label: 'Pending Approvals', val: facultyAnalytics.pending_approvals },
+                { label: 'Approved Teams', val: facultyAnalytics.approved_teams },
+                { label: 'Rejected Teams', val: facultyAnalytics.rejected_teams },
+                { label: 'Waiting for New Faculty', val: facultyAnalytics.teams_waiting_new_faculty },
+              ].map((c) => (
+                <div key={c.label} className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-3.5">
+                  <p className="text-[11px] font-bold uppercase text-slate-500">{c.label}</p>
+                  <p className="mt-1 text-xl font-black text-[#010D47]">{c.val}</p>
+                </div>
+              ))}
+            </div>
+
+            {facultyAnalytics.faculty_rows?.length > 0 && (
+              <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                <table className="min-w-full divide-y divide-slate-200 text-xs">
+                  <thead className="bg-slate-50 text-left font-bold text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2">Faculty Name</th>
+                      <th className="px-3 py-2">Department</th>
+                      <th className="px-3 py-2 text-center">Assigned</th>
+                      <th className="px-3 py-2 text-center">Pending</th>
+                      <th className="px-3 py-2 text-center">Approved</th>
+                      <th className="px-3 py-2 text-center">Rejected</th>
+                      <th className="px-3 py-2 text-center">Approval %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {facultyAnalytics.faculty_rows.map((r) => (
+                      <tr key={r.faculty_id}>
+                        <td className="px-3 py-2 font-bold text-[#010D47]">{r.faculty_name}</td>
+                        <td className="px-3 py-2 text-slate-600">{r.department}</td>
+                        <td className="px-3 py-2 text-center font-bold">{r.total_assigned_teams}</td>
+                        <td className="px-3 py-2 text-center text-amber-700 font-bold">{r.pending_teams}</td>
+                        <td className="px-3 py-2 text-center text-emerald-700 font-bold">{r.approved_teams}</td>
+                        <td className="px-3 py-2 text-center text-red-700 font-bold">{r.rejected_teams}</td>
+                        <td className="px-3 py-2 text-center font-black text-[#010D47]">{r.approval_percentage}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* 3. Project Status Analytics */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-extrabold uppercase tracking-wide text-[#010D47]">
+              3. Project Status Analytics
+            </h3>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
+              {[
+                { label: 'Total Projects', val: facultyAnalytics.total_projects },
+                { label: 'In Progress', val: facultyAnalytics.projects_in_progress },
+                { label: 'Pending Review', val: facultyAnalytics.projects_pending_review },
+                { label: 'Approved Titles', val: facultyAnalytics.projects_approved },
+                { label: 'Rejected Titles', val: facultyAnalytics.projects_rejected },
+                { label: 'Completed', val: facultyAnalytics.completed_projects },
+              ].map((c) => (
+                <div key={c.label} className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-3">
+                  <p className="text-[11px] font-bold uppercase text-slate-500">{c.label}</p>
+                  <p className="mt-1 text-xl font-black text-[#010D47]">{c.val}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {(facultyAnalytics.project_status_distribution || []).map((b) => (
+                <div key={b.status_key} className="rounded-xl border border-slate-200 px-3 py-2 text-xs">
+                  <div className="flex justify-between font-bold text-[#010D47] mb-1">
+                    <span>{b.label}</span>
+                    <span>{b.count} ({b.percentage}%)</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full bg-[#010D47]" style={{ width: `${b.percentage}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 

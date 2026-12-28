@@ -236,6 +236,37 @@ def test_admin_monitoring_overview_and_portal_activity_excel():
             assert wb["Project_Titles"].max_row == 3
             assert wb["Weekly_Activities"].max_row == 2
             assert wb["Faculty_Visits"].max_row == 2
+
+            # Phase 3: Faculty Monitoring Analytics & 4 new Excel reports
+            fa_res = client.get("/api/admin/faculty-monitoring-analytics", headers=headers)
+            assert fa_res.status_code == 200
+            fa = fa_res.json()
+            assert fa["total_allocated_teams"] == 2
+            assert fa["total_projects"] == 2
+            assert fa["approved_teams"] == 1
+            assert fa["pending_approvals"] == 1
+            assert len(fa["faculty_rows"]) == 1
+            assert fa["faculty_rows"][0]["approval_percentage"] == 50.0
+            assert len(fa["project_status_distribution"]) == 10
+
+            fa_y2 = client.get(
+                "/api/admin/faculty-monitoring-analytics?academic_year=Second%20Year",
+                headers=headers,
+            )
+            assert fa_y2.status_code == 200
+            assert fa_y2.json()["total_allocated_teams"] == 1
+            assert fa_y2.json()["approved_teams"] == 1
+
+            for rpt in [
+                "Faculty_Meeting_Report.xlsx",
+                "Faculty_Approval_Report.xlsx",
+                "Project_Progress_Report.xlsx",
+                "Faculty_Wise_Team_Allocation_Report.xlsx",
+            ]:
+                r = client.get(f"/api/admin/reports/{rpt}", headers=headers)
+                assert r.status_code == 200
+                r_wb = load_workbook(BytesIO(r.content))
+                assert len(r_wb.sheetnames) >= 1
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
