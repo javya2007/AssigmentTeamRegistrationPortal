@@ -17,6 +17,7 @@ from app.schemas import (
     FacultyChangePasswordRequest,
     FacultyClearAssignedTeamsRequest,
     FacultyClearAssignedTeamsResponse,
+    FacultyFinalAcceptanceResponse,
     FacultyLoginRequest,
     FacultyMeetingVerifyRequest,
     FacultyMeetingVerifyResponse,
@@ -41,6 +42,7 @@ from app.schemas import (
 from app.services.faculty_service import (
     clear_faculty_assigned_teams,
     decide_faculty_team_approval,
+    final_accept_faculty_teams,
     get_faculty_assigned_team_detail,
     get_faculty_portal_dashboard,
     serialize_faculty_account,
@@ -252,6 +254,28 @@ def approve_faculty_team(
     db: Session = Depends(get_db),
 ):
     return decide_faculty_team_approval(db, faculty_account, team_id, approve=True)
+
+
+@router.post(
+    "/my-teams/final-accept",
+    response_model=FacultyFinalAcceptanceResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_approval_write",
+                30,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def final_accept_my_teams(
+    academic_year: str | None = Query(default=None),
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return final_accept_faculty_teams(db, faculty_account, academic_year=academic_year)
 
 
 @router.post(

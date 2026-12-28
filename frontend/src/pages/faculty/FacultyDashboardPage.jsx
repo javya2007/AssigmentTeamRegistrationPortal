@@ -221,6 +221,9 @@ export default function FacultyDashboardPage() {
   const [rejectReason, setRejectReason] = useState('')
   const [rejectError, setRejectError] = useState('')
   const [decidingApproval, setDecidingApproval] = useState(false)
+  const [finalAcceptTargetYear, setFinalAcceptTargetYear] = useState(null)
+  const [finalAccepting, setFinalAccepting] = useState(false)
+  const [detailModalTeam, setDetailModalTeam] = useState(null)
   const [titleApproveTarget, setTitleApproveTarget] = useState(null)
   const [titleRejectTarget, setTitleRejectTarget] = useState(null)
   const [titleRejectReason, setTitleRejectReason] = useState('')
@@ -346,6 +349,7 @@ export default function FacultyDashboardPage() {
 
   const account = dashboard?.account
   const profile = dashboard?.faculty_profile
+  const countValidation = dashboard?.count_validation
   const teams = myTeams ?? dashboard?.allocated_teams ?? []
   const evaluations = dashboard?.evaluations || {}
 
@@ -422,7 +426,7 @@ export default function FacultyDashboardPage() {
       const res = await api.approveFacultyTeam(approveTarget.team_id)
       setApproveTarget(null)
       setNotice(
-        `Team ${res.team_number} approved successfully. Notification emails have been queued.`
+        `Team ${res.team_number} approved provisionally. Complete all decisions and match student count to finalize.`
       )
       await loadDashboard()
     } catch (err) {
@@ -430,6 +434,24 @@ export default function FacultyDashboardPage() {
       setApproveTarget(null)
     } finally {
       setDecidingApproval(false)
+    }
+  }
+
+  const handleConfirmFinalAccept = async () => {
+    if (!finalAcceptTargetYear) return
+    setFinalAccepting(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await api.finalAcceptFacultyTeams(finalAcceptTargetYear)
+      setFinalAcceptTargetYear(null)
+      setNotice(res.message || 'Final acceptance completed successfully.')
+      await loadDashboard()
+    } catch (err) {
+      setError(err.message || 'Unable to complete final acceptance.')
+      setFinalAcceptTargetYear(null)
+    } finally {
+      setFinalAccepting(false)
     }
   }
 
@@ -797,44 +819,26 @@ export default function FacultyDashboardPage() {
           </div>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-5">
-          {profile ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-              {[
-                { label: 'Allocated Teams', val: profile.allocated_teams },
-                { label: '2P Teams', val: profile.two_p_teams },
-                { label: '3P Teams', val: profile.three_p_teams },
-                { label: '4P Teams', val: profile.four_p_teams },
-                { label: 'Total Students', val: profile.total_students },
-              ].map((kpi) => (
-                <div
-                  key={kpi.label}
-                  className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-3.5 text-center"
-                >
-                  <p className="text-[11px] font-bold uppercase text-slate-500">
-                    {kpi.label}
-                  </p>
-                  <p className="mt-1 text-2xl font-black text-[#010D47]">{kpi.val}</p>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <AlertBanner type="info">
-              Your faculty login account is active. No faculty directory profile is linked yet—contact the coordinator if you expect allocated teams.
-            </AlertBanner>
-          )}
+        {(!profile || profile?.subjects_assigned) && (
+          <div className="p-5 sm:p-6 space-y-5">
+            {!profile && (
+              <AlertBanner type="info">
+                Your faculty login account is active. No faculty directory profile is linked yet—contact the coordinator if you expect allocated teams.
+              </AlertBanner>
+            )}
 
-          {profile?.subjects_assigned && (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-700 flex items-start gap-2.5">
-              <BookOpen className="h-4 w-4 text-[#FF6600] shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold text-[#010D47]">Subjects Handled: </span>
-                {profile.subjects_assigned}
-                {profile.section ? ` (Section: ${profile.section})` : ''}
+            {profile?.subjects_assigned && (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-700 flex items-start gap-2.5">
+                <BookOpen className="h-4 w-4 text-[#FF6600] shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold text-[#010D47]">Subjects Handled: </span>
+                  {profile.subjects_assigned}
+                  {profile.section ? ` (Section: ${profile.section})` : ''}
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
       {activeSection !== 'profile' && (
@@ -1931,6 +1935,102 @@ export default function FacultyDashboardPage() {
           ))}
         </div>
 
+        {/* Independent Second Year (25CSE) & Third Year (24CSE) Final Acceptance Panels */}
+        {countValidation && (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {[
+              {
+                key: 'Second Year',
+                title: 'Second Year Final Acceptance (25CSE)',
+                buttonText: 'FINAL ACCEPT ALL APPROVED SECOND YEAR TEAMS (25CSE)',
+                summary: countValidation.second_year,
+              },
+              {
+                key: 'Third Year',
+                title: 'Third Year Final Acceptance (24CSE)',
+                buttonText: 'FINAL ACCEPT ALL APPROVED THIRD YEAR TEAMS (24CSE)',
+                summary: countValidation.third_year,
+              },
+            ].map(({ key, title, buttonText, summary }) => {
+              if (!summary) return null
+              return (
+                <div
+                  key={key}
+                  className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-4 space-y-3 flex flex-col justify-between"
+                >
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-extrabold text-[#010D47]">
+                        {title}
+                      </h3>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-extrabold ${
+                          summary.already_final_accepted
+                            ? 'bg-emerald-600 text-white'
+                            : summary.is_matched
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-red-100 text-red-800'
+                        }`}
+                      >
+                        {summary.already_final_accepted
+                          ? 'Final Accepted'
+                          : summary.is_matched
+                          ? 'Count Matched'
+                          : 'Count Mismatch'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-center">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Expected</div>
+                        <div className="text-base font-black text-[#010D47]">{summary.expected_student_count}</div>
+                      </div>
+                      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-center">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Actual</div>
+                        <div className="text-base font-black text-[#010D47]">{summary.actual_student_count}</div>
+                      </div>
+                      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-center">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Difference</div>
+                        <div
+                          className={`text-base font-black ${
+                            summary.difference === 0 ? 'text-emerald-700' : 'text-red-700'
+                          }`}
+                        >
+                          {Math.abs(summary.difference)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                      <span>Approved: <strong className="text-emerald-700">{summary.approved_teams}</strong></span>
+                      <span>Rejected: <strong className="text-red-700">{summary.rejected_teams}</strong></span>
+                      <span>Pending: <strong className="text-amber-700">{summary.pending_teams}</strong></span>
+                    </div>
+
+                    {summary.blocking_reason && !summary.already_final_accepted && (
+                      <AlertBanner type={summary.pending_teams > 0 ? 'warning' : 'error'}>
+                        {summary.blocking_reason}
+                      </AlertBanner>
+                    )}
+                  </div>
+
+                  {!summary.already_final_accepted && (
+                    <button
+                      type="button"
+                      disabled={!summary.can_final_accept || finalAccepting}
+                      onClick={() => setFinalAcceptTargetYear(key)}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer transition"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      {buttonText}
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+
         {/* Approval Status Tabs */}
         <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
           {[
@@ -1997,124 +2097,196 @@ export default function FacultyDashboardPage() {
               : 'No assigned teams match your current search/filter.'}
           </div>
         ) : (
-          <div className="space-y-4">
-            {filteredTeams.map((team) => {
-              const ev = evaluations[team.team_id]
-              const statusLabel = ev?.assignment_status || 'SUBMITTED'
-              const approvalStatus = (team.approval_status || 'PENDING').toUpperCase()
-              const isEditing = editingTeamId === team.team_id
-              return (
-              <div
-                key={team.team_id}
-                className="rounded-2xl border border-slate-200 bg-[#F5F7FC]/60 overflow-hidden"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3 bg-white px-4 py-3 border-b border-slate-200">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="rounded-lg bg-[#010D47] px-2.5 py-1 font-mono text-xs font-bold text-[#00FFFF]">
-                      {team.team_number}
-                    </span>
-                    <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-bold text-orange-800">
-                      {team.team_size}P Team
-                    </span>
-                    <span className="text-xs font-semibold text-slate-600">
-                      {team.group_name}
-                    </span>
-                    <span
-                      title={team.academic_year_note || ''}
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        team.is_known_academic_year === false
-                          ? 'bg-slate-200 text-slate-700'
-                          : team.academic_year === 'Second Year'
-                          ? 'bg-cyan-100 text-cyan-800'
-                          : 'bg-indigo-100 text-indigo-800'
-                      }`}
-                    >
-                      {team.academic_year || 'Unclassified'}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        approvalStatus === 'APPROVED'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : approvalStatus === 'REJECTED'
-                          ? 'bg-red-100 text-red-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {approvalStatus === 'APPROVED' && <CheckCircle2 className="h-3 w-3" />}
-                      {approvalStatus === 'REJECTED' && <XCircle className="h-3 w-3" />}
-                      {approvalStatus === 'PENDING' && <Clock className="h-3 w-3" />}
-                      {approvalStatus}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        statusLabel === 'APPROVED'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : statusLabel === 'NEEDS_REVISION'
-                          ? 'bg-red-100 text-red-800'
-                          : statusLabel === 'UNDER_REVIEW'
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-blue-100 text-blue-800'
-                      }`}
-                    >
-                      {statusLabel.replace('_', ' ')}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        team.meeting_confirmed_by_student
-                          ? 'bg-blue-100 text-blue-800'
-                          : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {team.meeting_confirmed_by_student ? 'Meeting Confirmed' : 'Meeting Unconfirmed'}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        team.faculty_meeting_status === 'COMPLETED'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : team.faculty_meeting_status === 'NOT_COMPLETED'
-                          ? 'bg-red-100 text-red-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      Faculty Meeting: {(team.faculty_meeting_status || 'AWAITING_VERIFICATION').replace('_', ' ')}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <p className="text-xs text-slate-500">
-                      Leader:{' '}
-                      <strong className="text-[#010D47]">
-                        {team.leader_name} ({team.leader_registration_number})
-                      </strong>
-                      {team.submitted_at && (
-                        <span className="ml-2 text-slate-400">
-                          • {new Date(team.submitted_at).toLocaleDateString()}
-                        </span>
-                      )}
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <table className="min-w-full divide-y divide-slate-200 text-left text-xs sm:text-sm">
+              <thead className="bg-[#010D47] text-white">
+                <tr className="text-xs font-bold uppercase tracking-wider">
+                  <th className="px-4 py-3">S.No</th>
+                  <th className="px-4 py-3">Team ID</th>
+                  <th className="px-4 py-3">Team Leader Name</th>
+                  <th className="px-4 py-3">Team Size</th>
+                  <th className="px-4 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 bg-white">
+                {filteredTeams.map((team, idx) => {
+                  const approvalStatus = (team.approval_status || 'PENDING').toUpperCase()
+                  return (
+                    <tr key={team.team_id} className="hover:bg-[#F5F7FC]/70">
+                      <td className="px-4 py-3 font-bold text-[#010D47]">{idx + 1}</td>
+                      <td className="px-4 py-3 font-mono font-bold text-[#010D47]">
+                        {team.team_number}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-slate-900">
+                        {team.leader_name}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-slate-700">
+                        {team.team_size} Members
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                          {approvalStatus === 'PENDING' ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setApproveTarget(team)}
+                                className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition cursor-pointer"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRejectTarget(team)
+                                  setRejectReason('')
+                                  setRejectError('')
+                                }}
+                                className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 transition cursor-pointer"
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                                Reject
+                              </button>
+                            </>
+                          ) : approvalStatus === 'APPROVED' ? (
+                            <div className="inline-flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                  team.is_final_accepted
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {team.is_final_accepted ? 'Final Accepted' : 'Provisional'}
+                              </span>
+                              {!team.is_final_accepted && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRejectTarget(team)
+                                    setRejectReason('')
+                                    setRejectError('')
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 transition cursor-pointer"
+                                >
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  Reject Team
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setDetailModalTeam(team)}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#010D47] px-3.5 py-1.5 text-xs font-bold text-[#00FFFF] hover:bg-[#021670] transition cursor-pointer"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                View Team Details
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-red-800">
+                              <XCircle className="h-3.5 w-3.5" />
+                              Rejected
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Separate Final Accepted Second Year (25CSE) & Third Year (24CSE) Sections */}
+        {[
+          { year: 'Second Year', label: 'Final Accepted Second Year Teams (25CSE)' },
+          { year: 'Third Year', label: 'Final Accepted Third Year Teams (24CSE)' },
+        ].map(({ year, label }) => {
+          const acceptedForYear = teams.filter(
+            (t) =>
+              t.is_final_accepted &&
+              (t.approval_status || '').toUpperCase() === 'APPROVED' &&
+              (t.academic_year || 'Unclassified') === year
+          )
+          if (acceptedForYear.length === 0) return null
+          return (
+            <div key={year} className="space-y-2.5 pt-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-extrabold text-emerald-800 flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4" />
+                  {label} ({acceptedForYear.length})
+                </h3>
+              </div>
+              <div className="overflow-x-auto rounded-2xl border border-emerald-200 bg-white shadow-xs">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-xs sm:text-sm">
+                  <thead className="bg-emerald-800 text-white">
+                    <tr className="text-xs font-bold uppercase tracking-wider">
+                      <th className="px-4 py-2.5">S.No</th>
+                      <th className="px-4 py-2.5">Team ID</th>
+                      <th className="px-4 py-2.5">Team Leader Name</th>
+                      <th className="px-4 py-2.5">Team Size</th>
+                      <th className="px-4 py-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 bg-white">
+                    {acceptedForYear.map((team, idx) => (
+                      <tr key={team.team_id} className="hover:bg-emerald-50/40">
+                        <td className="px-4 py-2.5 font-bold text-[#010D47]">{idx + 1}</td>
+                        <td className="px-4 py-2.5 font-mono font-bold text-[#010D47]">
+                          {team.team_number}
+                        </td>
+                        <td className="px-4 py-2.5 font-semibold text-slate-900">
+                          {team.leader_name}
+                        </td>
+                        <td className="px-4 py-2.5 font-semibold text-slate-700">
+                          {team.team_size} Members
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setDetailModalTeam(team)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#010D47] px-3 py-1.5 text-xs font-bold text-[#00FFFF] hover:bg-[#021670] transition cursor-pointer"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            View Team Details
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )
+        })}
+
+        {detailModalTeam && (() => {
+          const team = teams.find((t) => t.team_id === detailModalTeam.team_id) || detailModalTeam
+          const ev = evaluations[team.team_id]
+          const statusLabel = ev?.assignment_status || 'SUBMITTED'
+          const approvalStatus = (team.approval_status || 'PENDING').toUpperCase()
+          const isEditing = editingTeamId === team.team_id
+          const pt = team.project_title || { status: 'NOT_SUBMITTED', history: [] }
+          const ptStatus = pt.status || 'NOT_SUBMITTED'
+          const canReviewTitle = ptStatus === 'PENDING_REVIEW' || ptStatus === 'RESUBMITTED'
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-[#F5F7FC] shadow-2xl">
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-white px-5 py-4 border-b border-slate-200 sticky top-0 z-10">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                      Team Details
                     </p>
-                    {approvalStatus === 'PENDING' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setApproveTarget(team)}
-                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition cursor-pointer"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Approve Team
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRejectTarget(team)
-                            setRejectReason('')
-                            setRejectError('')
-                          }}
-                          className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 transition cursor-pointer"
-                        >
-                          <XCircle className="h-3.5 w-3.5" />
-                          Reject Team
-                        </button>
-                      </>
-                    )}
+                    <p className="text-base font-extrabold text-[#010D47]">
+                      {team.team_number} — Leader: {team.leader_name} ({team.leader_registration_number})
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() =>
@@ -2123,56 +2295,63 @@ export default function FacultyDashboardPage() {
                       className="inline-flex items-center gap-1 rounded-xl border border-[#010D47]/25 bg-[#F5F7FC] px-3 py-1.5 text-xs font-bold text-[#010D47] hover:bg-[#010D47] hover:text-white transition cursor-pointer"
                     >
                       <ClipboardEdit className="h-3.5 w-3.5" />
-                      {isEditing ? 'Close' : 'Evaluate / Status'}
+                      {isEditing ? 'Close Evaluation' : 'Evaluate / Status'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTeamId(null)
+                        setDetailModalTeam(null)
+                      }}
+                      className="rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      Close
                     </button>
                   </div>
                 </div>
 
-                {approvalStatus === 'REJECTED' && team.rejection_reason && (
-                  <div className="bg-red-50 px-4 py-2 border-b border-red-200 text-xs text-red-800">
-                    <strong>Rejection Reason:</strong> {team.rejection_reason}
-                  </div>
-                )}
-
                 {/* Project Title Submission & Review Row */}
-                {(() => {
-                  const pt = team.project_title || { status: 'NOT_SUBMITTED', history: [] }
-                  const ptStatus = pt.status || 'NOT_SUBMITTED'
-                  const canReviewTitle = ptStatus === 'PENDING_REVIEW' || ptStatus === 'RESUBMITTED'
-                  return (
-                    <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-[#010D47]">Project Title:</span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              ptStatus === 'APPROVED'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : ptStatus === 'REJECTED'
-                                ? 'bg-red-100 text-red-800'
-                                : canReviewTitle
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-slate-200 text-slate-700'
-                            }`}
-                          >
-                            {ptStatus.replace(/_/g, ' ')}
+                <div className="bg-gradient-to-r from-[#F5F7FC] to-white px-5 py-4 border-b border-slate-200">
+                  <div className="rounded-xl border border-[#010D47]/15 bg-white p-4 shadow-xs flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-[#010D47]">
+                          Project Title:
+                        </span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            ptStatus === 'APPROVED'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : ptStatus === 'REJECTED'
+                              ? 'bg-red-100 text-red-800'
+                              : canReviewTitle
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {ptStatus.replace(/_/g, ' ')}
+                        </span>
+                        {pt.version > 0 && (
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                            v{pt.version}
                           </span>
-                          {pt.version > 0 && (
-                            <span className="text-[11px] text-slate-500">v{pt.version}</span>
-                          )}
-                        </div>
-                        {pt.current_title ? (
-                          <p className="font-semibold text-slate-800">{pt.current_title}</p>
-                        ) : (
-                          <p className="text-slate-500">Not submitted yet.</p>
                         )}
                       </div>
+                      {pt.current_title ? (
+                        <h3 className="text-lg sm:text-xl font-extrabold text-[#010D47] leading-snug break-words">
+                          {pt.current_title}
+                        </h3>
+                      ) : (
+                        <p className="text-sm font-medium text-slate-500">Not submitted yet.</p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {canReviewTitle && (
-                        <div className="flex flex-wrap items-center gap-2">
+                        <>
                           <button
                             type="button"
                             onClick={() => setTitleApproveTarget(team)}
-                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
                           >
                             Approve Title
                           </button>
@@ -2184,55 +2363,22 @@ export default function FacultyDashboardPage() {
                               setTitleSuggestions('')
                               setTitleRejectError('')
                             }}
-                            className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-red-700 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 cursor-pointer"
                           >
                             Reject Title
                           </button>
-                        </div>
+                        </>
                       )}
-                      <div className="pt-1">
-                        <button
-                          type="button"
-                          onClick={() => openTeamReviews(team)}
-                          className="inline-flex items-center gap-1 rounded-xl border border-[#010D47]/30 bg-white px-3 py-1 text-[11px] font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
-                        >
-                          Submit Review / View Reviews
-                        </button>
-                      </div>
-                    </div>
-                  )
-                })()}
-
-                {/* Assignment Submission & Evaluation Summary */}
-                {(ev?.project_title || ev?.submission_url || ev?.evaluation_marks !== undefined && ev?.evaluation_marks !== null || ev?.evaluation_remarks) && (
-                  <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 text-xs text-slate-700 flex flex-wrap items-center gap-x-5 gap-y-1">
-                    {ev?.project_title && (
-                      <span>
-                        <strong>Project:</strong> {ev.project_title}
-                      </span>
-                    )}
-                    {ev?.submission_url && (
-                      <a
-                        href={ev.submission_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-bold text-blue-700 hover:underline"
+                      <button
+                        type="button"
+                        onClick={() => openTeamReviews(team)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#010D47]/30 bg-white px-3 py-1.5 text-xs font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
                       >
-                        Submission Link <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
-                    {ev?.evaluation_marks !== null && ev?.evaluation_marks !== undefined && (
-                      <span>
-                        <strong>Marks:</strong> {ev.evaluation_marks} / 100
-                      </span>
-                    )}
-                    {ev?.evaluation_remarks && (
-                      <span>
-                        <strong>Remarks:</strong> {ev.evaluation_remarks}
-                      </span>
-                    )}
+                        Submit Review / View Reviews
+                      </button>
+                    </div>
                   </div>
-                )}
+                </div>
 
                 {isEditing && (
                   <form
@@ -2406,10 +2552,82 @@ export default function FacultyDashboardPage() {
                     </tbody>
                   </table>
                 </div>
+
+                {/* Bottom Team Metadata & Status Badges */}
+                <div className="flex flex-wrap items-center gap-2.5 bg-white px-4 py-3 border-t border-slate-200">
+                  <span className="rounded-lg bg-[#010D47] px-2.5 py-1 font-mono text-xs font-bold text-[#00FFFF]">
+                    {team.team_number}
+                  </span>
+                  <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-bold text-orange-800">
+                    {team.team_size}P Team
+                  </span>
+                  <span className="text-xs font-semibold text-slate-600">
+                    {team.group_name}
+                  </span>
+                  <span
+                    title={team.academic_year_note || ''}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      team.is_known_academic_year === false
+                        ? 'bg-slate-200 text-slate-700'
+                        : team.academic_year === 'Second Year'
+                        ? 'bg-cyan-100 text-cyan-800'
+                        : 'bg-indigo-100 text-indigo-800'
+                    }`}
+                  >
+                    {team.academic_year || 'Unclassified'}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      approvalStatus === 'APPROVED'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : approvalStatus === 'REJECTED'
+                        ? 'bg-red-100 text-red-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {approvalStatus === 'APPROVED' && <CheckCircle2 className="h-3 w-3" />}
+                    {approvalStatus === 'REJECTED' && <XCircle className="h-3 w-3" />}
+                    {approvalStatus === 'PENDING' && <Clock className="h-3 w-3" />}
+                    {approvalStatus}
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      statusLabel === 'APPROVED'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : statusLabel === 'NEEDS_REVISION'
+                        ? 'bg-red-100 text-red-800'
+                        : statusLabel === 'UNDER_REVIEW'
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-blue-100 text-blue-800'
+                    }`}
+                  >
+                    {statusLabel.replace('_', ' ')}
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      team.meeting_confirmed_by_student
+                        ? 'bg-blue-100 text-blue-800'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {team.meeting_confirmed_by_student ? 'Meeting Confirmed' : 'Meeting Unconfirmed'}
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      team.faculty_meeting_status === 'COMPLETED'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : team.faculty_meeting_status === 'NOT_COMPLETED'
+                        ? 'bg-red-100 text-red-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    Faculty Meeting: {(team.faculty_meeting_status || 'AWAITING_VERIFICATION').replace('_', ' ')}
+                  </span>
+                </div>
               </div>
-            )})}
-          </div>
-        )}
+            </div>
+          )
+        })()}
       </div>
       )}
 
@@ -2426,6 +2644,25 @@ export default function FacultyDashboardPage() {
         onConfirm={handleConfirmApprove}
         onCancel={() => {
           if (!decidingApproval) setApproveTarget(null)
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(finalAcceptTargetYear)}
+        title={`Confirm ${finalAcceptTargetYear || ''} Final Acceptance?`}
+        message={(() => {
+          const summary =
+            finalAcceptTargetYear === 'Second Year'
+              ? countValidation?.second_year
+              : countValidation?.third_year
+          if (!summary) return ''
+          return `Finalize all ${summary.approved_teams} approved ${finalAcceptTargetYear} (${summary.batch_label}) team(s)? Expected Students: ${summary.expected_student_count}, Actual Students: ${summary.actual_student_count} (Difference: 0). Rejected teams and the other academic year will remain unaffected.`
+        })()}
+        confirmText="Confirm Final Acceptance"
+        loading={finalAccepting}
+        onConfirm={handleConfirmFinalAccept}
+        onCancel={() => {
+          if (!finalAccepting) setFinalAcceptTargetYear(null)
         }}
       />
 

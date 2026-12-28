@@ -352,6 +352,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  addStudentTeamMember: (payload) =>
+    request('/api/student/my-team/members', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   submitStudentProjectTitle: (payload) =>
     request('/api/student/my-team/project-title', {
       method: 'POST',
@@ -630,6 +635,13 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  getAdminStudentAllocations: () =>
+    request('/api/admin/faculty/student-allocations'),
+  updateFacultyStudentAllocations: (facultyId, payload) =>
+    request(`/api/admin/faculty/${facultyId}/student-allocations`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
   resetFacultyTeamCounts: () =>
     request('/api/admin/faculty/reset-counts', {
       method: 'POST',
@@ -775,6 +787,14 @@ export const api = {
     request(`/api/faculty/my-teams/${teamId}/approve`, {
       method: 'POST',
     }),
+  finalAcceptFacultyTeams: (academicYear = '') => {
+    const qs = academicYear
+      ? `?academic_year=${encodeURIComponent(academicYear)}`
+      : ''
+    return request(`/api/faculty/my-teams/final-accept${qs}`, {
+      method: 'POST',
+    })
+  },
   rejectFacultyTeam: (teamId, rejection_reason) =>
     request(`/api/faculty/my-teams/${teamId}/reject`, {
       method: 'POST',

@@ -22,13 +22,16 @@ from app.models import (
     FacultySubjectAllocation,
     FacultyTeamAllocation,
     PortalAuditLog,
+    ProjectReview,
     ProjectTitleSubmission,
     Student,
     Team,
     TeamEvaluation,
     TeamMember,
+    WeeklyActivity,
 )
 from app.schemas import (
+    AdminYearAllocationSummary,
     AllocationHistoryItem,
     FacultyAccountCreateRequest,
     FacultyAccountEmailUpdateRequest,
@@ -42,12 +45,15 @@ from app.schemas import (
     FacultyAllocatedTeamItem,
     FacultyClearAssignedTeamsRequest,
     FacultyClearAssignedTeamsResponse,
+    FacultyCountValidationSummary,
     FacultyCreateRequest,
     FacultyDashboardOverview,
     FacultyDetailResponse,
+    FacultyFinalAcceptanceResponse,
     FacultyGuideOptionItem,
     FacultyGuideSelectionInfo,
     FacultyPortalDashboardResponse,
+    FacultyStudentAllocationUpdateRequest,
     FacultySubjectItem,
     FacultySummaryItem,
     FacultyTeamAssignRequest,
@@ -60,6 +66,7 @@ from app.schemas import (
     TeamEvaluationItem,
     TeamEvaluationUpdateRequest,
     TeamMemberResponse,
+    YearCountValidationSummary,
 )
 from app.security import hash_secret
 from app.services.faculty_import_service import detect_missing_serial_numbers
@@ -141,8 +148,389 @@ def _compute_faculty_year_student_counts(
     return {int(fid): int(total or 0) for fid, total in rows}
 
 
+def _resolve_expected_student_count(fac: Faculty) -> int:
+    """Resolve the Admin-allocated expected student count for a faculty member."""
+    if (
+        fac.two_p_teams_count is not None
+        or fac.three_p_teams_count is not None
+        or fac.four_p_teams_count is not None
+    ):
+        return (
+            2 * int(fac.two_p_teams_count or 0)
+            + 3 * int(fac.three_p_teams_count or 0)
+            + 4 * int(fac.four_p_teams_count or 0)
+        )
+    return int(fac.ii_year_capacity or 0) + int(fac.iii_year_capacity or 0)
+
+
+def _build_year_bucket_validation(
+    *,
+    academic_year: str,
+    batch_label: str,
+    expected_students: int,
+    team_list: list,
+    is_orm: bool,
+) -> YearCountValidationSummary:
+    total_teams = len(team_list)
+    pending_teams = 0
+    approved_teams = 0
+    rejected_teams = 0
+    final_accepted_teams = 0
+    approved_regs: set[str] = set()
+    seen_regs: set[str] = set()
+    dup_regs: set[str] = set()
+    inconsistent: list[str] = []
+    latest_final_at: datetime | None = None
+
+    for t in team_list:
+        st = (getattr(t, "approval_status", "PENDING") or "PENDING").upper()
+        members = list(t.members or [])
+        if st == "PENDING":
+            pending_teams += 1
+        elif st == "REJECTED":
+            rejected_teams += 1
+        elif st == "APPROVED":
+            approved_teams += 1
+            if bool(getattr(t, "is_final_accepted", False)):
+                final_accepted_teams += 1
+                f_at = getattr(t, "final_accepted_at", None)
+                if f_at is not None and (latest_final_at is None or f_at > latest_final_at):
+                    latest_final_at = f_at
+            if len(members) != int(getattr(t, "team_size", 0) or 0):
+                inconsistent.append(t.team_number)
+            for m in members:
+                reg = (m.registration_number or "").strip().upper()
+                if not reg:
+                    continue
+                if reg in seen_regs:
+                    dup_regs.add(reg)
+                seen_regs.add(reg)
+                approved_regs.add(reg)
+
+    actual_students = len(approved_regs)
+    diff = actual_students - expected_students
+    already_final = (
+        approved_teams > 0 and final_accepted_teams == approved_teams and pending_teams == 0
+    )
+    dup_list = sorted(dup_regs)
+    inconsistent_list = sorted(set(inconsistent))
+
+    blocking_reason: str | None = None
+    if total_teams == 0:
+        blocking_reason = f"No {academic_year} ({batch_label}) teams assigned yet."
+    elif pending_teams > 0:
+        blocking_reason = (
+            f"{pending_teams} {academic_year} ({batch_label}) team(s) still pending decision. "
+            "Approve or reject all teams in this batch before final acceptance."
+        )
+    elif approved_teams == 0:
+        blocking_reason = f"No approved {academic_year} ({batch_label}) teams available for final acceptance."
+    elif dup_list:
+        blocking_reason = (
+            f"Duplicate student registration number(s) in {academic_year} ({batch_label}): {', '.join(dup_list)}."
+        )
+    elif inconsistent_list:
+        blocking_reason = (
+            f"Inconsistent team member records in {academic_year} ({batch_label}): {', '.join(inconsistent_list)}."
+        )
+    elif expected_students <= 0:
+        blocking_reason = f"Expected {academic_year} ({batch_label}) student allocation is not configured."
+    elif actual_students != expected_students:
+        blocking_reason = (
+            f"{academic_year} ({batch_label}) count mismatch! Expected: {expected_students} students, "
+            f"Actual: {actual_students} students. Difference: {abs(diff)} student(s)."
+        )
+    elif already_final:
+        blocking_reason = f"All approved {academic_year} ({batch_label}) teams have already been finally accepted."
+
+    is_matched = (
+        pending_teams == 0
+        and approved_teams > 0
+        and expected_students > 0
+        and actual_students == expected_students
+        and not dup_list
+        and not inconsistent_list
+    )
+    return YearCountValidationSummary(
+        academic_year=academic_year,
+        batch_label=batch_label,
+        expected_student_count=expected_students,
+        actual_student_count=actual_students,
+        difference=diff,
+        is_matched=is_matched,
+        total_teams=total_teams,
+        pending_teams=pending_teams,
+        approved_teams=approved_teams,
+        rejected_teams=rejected_teams,
+        final_accepted_teams=final_accepted_teams,
+        already_final_accepted=already_final,
+        final_accepted_at=latest_final_at,
+        duplicate_registration_numbers=dup_list,
+        inconsistent_team_numbers=inconsistent_list,
+        can_final_accept=is_matched and not already_final,
+        blocking_reason=blocking_reason,
+    )
+
+
+def _compute_faculty_count_validation(
+    db: Session,
+    fac: Faculty,
+    assigned_teams: list[FacultyAllocatedTeamItem] | None = None,
+    preloaded_teams: list[Team] | None = None,
+) -> FacultyCountValidationSummary:
+    """Compute expected vs actual unique student counts (overall & independent year-wise) and final-acceptance eligibility."""
+    assigned_regs: set[str] = set()
+    approved_regs: set[str] = set()
+    approved_ii_regs: set[str] = set()
+    approved_iii_regs: set[str] = set()
+    seen_approved_regs: set[str] = set()
+    dup_regs: set[str] = set()
+    inconsistent: list[str] = []
+    pending_teams = 0
+    approved_teams = 0
+    rejected_teams = 0
+    final_accepted_teams = 0
+    ii_team_list: list = []
+    iii_team_list: list = []
+
+    if assigned_teams is None:
+        if preloaded_teams is not None:
+            team_records = preloaded_teams
+        else:
+            allocs = (
+                db.query(FacultyTeamAllocation)
+                .options(
+                    joinedload(FacultyTeamAllocation.team).joinedload(Team.members),
+                    joinedload(FacultyTeamAllocation.team).joinedload(Team.leader),
+                )
+                .filter(FacultyTeamAllocation.faculty_id == fac.id)
+                .all()
+            )
+            team_records = [a.team for a in allocs if a.team is not None]
+        total_teams = len(team_records)
+
+        for t in team_records:
+            st = (getattr(t, "approval_status", "PENDING") or "PENDING").upper()
+            members = list(t.members or [])
+            yr_label, is_known_yr, _ = resolve_team_academic_year(t.team_number)
+            if not is_known_yr:
+                yr_label = "Second Year" if _resolve_academic_year_label(t.leader, t) == "II Year" else "Third Year"
+            if yr_label == "Second Year":
+                ii_team_list.append(t)
+            else:
+                iii_team_list.append(t)
+            for m in members:
+                reg = (m.registration_number or "").strip().upper()
+                if reg:
+                    assigned_regs.add(reg)
+            if st == "PENDING":
+                pending_teams += 1
+            elif st == "REJECTED":
+                rejected_teams += 1
+            elif st == "APPROVED":
+                approved_teams += 1
+                if bool(getattr(t, "is_final_accepted", False)):
+                    final_accepted_teams += 1
+                if len(members) != int(t.team_size or 0):
+                    inconsistent.append(t.team_number)
+                for m in members:
+                    reg = (m.registration_number or "").strip().upper()
+                    if not reg:
+                        continue
+                    if reg in seen_approved_regs:
+                        dup_regs.add(reg)
+                    seen_approved_regs.add(reg)
+                    approved_regs.add(reg)
+                    if yr_label == "Second Year":
+                        approved_ii_regs.add(reg)
+                    else:
+                        approved_iii_regs.add(reg)
+    else:
+        total_teams = len(assigned_teams)
+        for t in assigned_teams:
+            st = (t.approval_status or "PENDING").upper()
+            members = list(t.members or [])
+            yr_label = t.academic_year or resolve_team_academic_year(t.team_number)[0]
+            if yr_label == "Second Year":
+                ii_team_list.append(t)
+            else:
+                iii_team_list.append(t)
+            for m in members:
+                reg = (m.registration_number or "").strip().upper()
+                if reg:
+                    assigned_regs.add(reg)
+            if st == "PENDING":
+                pending_teams += 1
+            elif st == "REJECTED":
+                rejected_teams += 1
+            elif st == "APPROVED":
+                approved_teams += 1
+                if bool(t.is_final_accepted):
+                    final_accepted_teams += 1
+                if len(members) != int(t.team_size or 0):
+                    inconsistent.append(t.team_number)
+                for m in members:
+                    reg = (m.registration_number or "").strip().upper()
+                    if not reg:
+                        continue
+                    if reg in seen_approved_regs:
+                        dup_regs.add(reg)
+                    seen_approved_regs.add(reg)
+                    approved_regs.add(reg)
+                    if yr_label == "Second Year":
+                        approved_ii_regs.add(reg)
+                    else:
+                        approved_iii_regs.add(reg)
+
+    expected_ii = int(fac.ii_year_capacity or 0)
+    expected_iii = int(fac.iii_year_capacity or 0)
+    second_year_summary = _build_year_bucket_validation(
+        academic_year="Second Year",
+        batch_label="25CSE",
+        expected_students=expected_ii,
+        team_list=ii_team_list,
+        is_orm=(assigned_teams is None),
+    )
+    third_year_summary = _build_year_bucket_validation(
+        academic_year="Third Year",
+        batch_label="24CSE",
+        expected_students=expected_iii,
+        team_list=iii_team_list,
+        is_orm=(assigned_teams is None),
+    )
+    has_year_caps = (fac.ii_year_capacity is not None or fac.iii_year_capacity is not None) and (
+        expected_ii > 0 or expected_iii > 0
+    )
+    expected_count = _resolve_expected_student_count(fac)
+    actual_ii = len(approved_ii_regs)
+    actual_iii = len(approved_iii_regs)
+    ii_diff = actual_ii - expected_ii
+    iii_diff = actual_iii - expected_iii
+    actual_count = len(approved_regs)
+    assigned_count = len(assigned_regs)
+    difference = actual_count - expected_count
+    already_final_accepted = (
+        approved_teams > 0 and final_accepted_teams == approved_teams and pending_teams == 0
+    )
+    dup_list = sorted(dup_regs)
+    inconsistent_list = sorted(set(inconsistent))
+
+    year_mismatch = has_year_caps and (actual_ii != expected_ii or actual_iii != expected_iii)
+
+    blocking_reason: str | None = None
+    if total_teams == 0:
+        blocking_reason = "No teams are assigned to you yet."
+    elif pending_teams > 0:
+        blocking_reason = (
+            f"{pending_teams} team(s) still pending decision. "
+            "Approve or reject all assigned teams before final acceptance."
+        )
+    elif approved_teams == 0:
+        blocking_reason = "No approved teams available for final acceptance."
+    elif dup_list:
+        blocking_reason = (
+            f"Duplicate student registration number(s) found across approved teams: {', '.join(dup_list)}."
+        )
+    elif inconsistent_list:
+        blocking_reason = (
+            f"Inconsistent team member records in team(s): {', '.join(inconsistent_list)}."
+        )
+    elif expected_count <= 0:
+        blocking_reason = "Expected student allocation count is not configured for your profile."
+    elif has_year_caps and actual_ii != expected_ii:
+        blocking_reason = (
+            f"Second Year (25CSE) student count mismatch! Expected: {expected_ii} students, "
+            f"Actual: {actual_ii} students. Difference: {abs(ii_diff)} student(s). "
+            "Final acceptance is not allowed until both years match."
+        )
+    elif has_year_caps and actual_iii != expected_iii:
+        blocking_reason = (
+            f"Third Year (24CSE) student count mismatch! Expected: {expected_iii} students, "
+            f"Actual: {actual_iii} students. Difference: {abs(iii_diff)} student(s). "
+            "Final acceptance is not allowed until both years match."
+        )
+    elif actual_count != expected_count:
+        blocking_reason = (
+            f"Student count mismatch! Expected: {expected_count} students, "
+            f"Actual: {actual_count} students. Difference: {abs(difference)} student(s). "
+            "Final acceptance is not allowed until the count matches."
+        )
+    elif already_final_accepted:
+        blocking_reason = "All approved teams have already been finally accepted."
+
+    is_matched = (
+        pending_teams == 0
+        and approved_teams > 0
+        and expected_count > 0
+        and actual_count == expected_count
+        and not year_mismatch
+        and not dup_list
+        and not inconsistent_list
+    )
+    can_final_accept = is_matched and not already_final_accepted
+
+    return FacultyCountValidationSummary(
+        expected_student_count=expected_count,
+        actual_student_count=actual_count,
+        assigned_student_count=assigned_count,
+        difference=difference,
+        expected_ii_year_students=expected_ii,
+        actual_ii_year_students=actual_ii,
+        ii_year_difference=ii_diff,
+        expected_iii_year_students=expected_iii,
+        actual_iii_year_students=actual_iii,
+        iii_year_difference=iii_diff,
+        is_matched=is_matched,
+        total_teams=total_teams,
+        pending_teams=pending_teams,
+        approved_teams=approved_teams,
+        rejected_teams=rejected_teams,
+        final_accepted_teams=final_accepted_teams,
+        already_final_accepted=already_final_accepted,
+        final_accepted_at=getattr(fac, "final_accepted_at", None),
+        duplicate_registration_numbers=dup_list,
+        inconsistent_team_numbers=inconsistent_list,
+        can_final_accept=can_final_accept,
+        blocking_reason=blocking_reason,
+        second_year=second_year_summary,
+        third_year=third_year_summary,
+    )
+
+
+def _compute_faculty_validation_map(
+    db: Session,
+    faculties: list[Faculty],
+) -> dict[int, FacultyCountValidationSummary]:
+    """Batch-compute FacultyCountValidationSummary for all given faculties in a single DB query."""
+    if not faculties:
+        return {}
+    fac_ids = [f.id for f in faculties]
+    allocs = (
+        db.query(FacultyTeamAllocation)
+        .options(
+            joinedload(FacultyTeamAllocation.team).joinedload(Team.members),
+            joinedload(FacultyTeamAllocation.team).joinedload(Team.leader),
+        )
+        .filter(FacultyTeamAllocation.faculty_id.in_(fac_ids))
+        .all()
+    )
+    teams_by_fac: dict[int, list[Team]] = {fid: [] for fid in fac_ids}
+    for alloc in allocs:
+        if alloc.team is not None:
+            teams_by_fac.setdefault(alloc.faculty_id, []).append(alloc.team)
+
+    return {
+        f.id: _compute_faculty_count_validation(
+            db, f, preloaded_teams=teams_by_fac.get(f.id, [])
+        )
+        for f in faculties
+    }
+
+
 def _serialize_faculty_summary(
-    fac: Faculty, counts: tuple[int, int, int] = (0, 0, 0)
+    fac: Faculty,
+    counts: tuple[int, int, int] = (0, 0, 0),
+    validation: FacultyCountValidationSummary | None = None,
 ) -> FacultySummaryItem:
     c2_alloc, c3_alloc, c4_alloc = counts
     allocated_teams = c2_alloc + c3_alloc + c4_alloc
@@ -180,6 +568,68 @@ def _serialize_faculty_summary(
         iii_year_capacity=fac.iii_year_capacity,
         is_eligible_for_selection=bool(getattr(fac, "is_eligible_for_selection", True)),
         assisting_faculty_note=getattr(fac, "assisting_faculty_note", None),
+        expected_student_count=(
+            validation.expected_student_count
+            if validation is not None
+            else _resolve_expected_student_count(fac)
+        ),
+        actual_student_count=validation.actual_student_count if validation is not None else 0,
+        student_count_difference=validation.difference if validation is not None else 0,
+        pending_teams_count=validation.pending_teams if validation is not None else 0,
+        approved_teams_count=validation.approved_teams if validation is not None else 0,
+        rejected_teams_count=validation.rejected_teams if validation is not None else 0,
+        final_accepted=validation.already_final_accepted if validation is not None else False,
+        final_accepted_at=getattr(fac, "final_accepted_at", None),
+        ii_year_final_accepted=(
+            validation.second_year.already_final_accepted
+            if validation is not None and validation.second_year is not None
+            else False
+        ),
+        ii_year_final_accepted_at=(
+            validation.second_year.final_accepted_at
+            if validation is not None and validation.second_year is not None
+            else None
+        ),
+        iii_year_final_accepted=(
+            validation.third_year.already_final_accepted
+            if validation is not None and validation.third_year is not None
+            else False
+        ),
+        iii_year_final_accepted_at=(
+            validation.third_year.final_accepted_at
+            if validation is not None and validation.third_year is not None
+            else None
+        ),
+        ii_year_pending_teams=(
+            validation.second_year.pending_teams
+            if validation is not None and validation.second_year is not None
+            else 0
+        ),
+        ii_year_approved_teams=(
+            validation.second_year.approved_teams
+            if validation is not None and validation.second_year is not None
+            else 0
+        ),
+        ii_year_rejected_teams=(
+            validation.second_year.rejected_teams
+            if validation is not None and validation.second_year is not None
+            else 0
+        ),
+        iii_year_pending_teams=(
+            validation.third_year.pending_teams
+            if validation is not None and validation.third_year is not None
+            else 0
+        ),
+        iii_year_approved_teams=(
+            validation.third_year.approved_teams
+            if validation is not None and validation.third_year is not None
+            else 0
+        ),
+        iii_year_rejected_teams=(
+            validation.third_year.rejected_teams
+            if validation is not None and validation.third_year is not None
+            else 0
+        ),
         subjects=[
             FacultySubjectItem(
                 id=s.id,
@@ -222,8 +672,13 @@ def list_faculties(
 
     all_faculties = query.order_by(Faculty.original_serial_number.asc()).all()
     counts_map = _compute_faculty_counts_map(db, [f.id for f in all_faculties])
+    validation_map = _compute_faculty_validation_map(db, all_faculties)
     items = [
-        _serialize_faculty_summary(f, counts_map.get(f.id, (0, 0, 0)))
+        _serialize_faculty_summary(
+            f,
+            counts_map.get(f.id, (0, 0, 0)),
+            validation_map.get(f.id),
+        )
         for f in all_faculties
     ]
 
@@ -295,7 +750,15 @@ def get_faculty_details(
         if team is None:
             continue
         members_sorted = sorted(team.members, key=lambda m: m.member_order)
-        leader = next((m for m in members_sorted if m.is_leader), members_sorted[0])
+        leader = next(
+            (
+                m
+                for m in members_sorted
+                if (team.leader_student_id is not None and m.student_id == team.leader_student_id)
+                or m.is_leader
+            ),
+            members_sorted[0],
+        )
         assigned_teams.append(
             FacultyAllocatedTeamItem(
                 allocation_id=alloc.id,
@@ -313,6 +776,8 @@ def get_faculty_details(
                 approved_at=getattr(team, "approved_at", None),
                 rejected_at=getattr(team, "rejected_at", None),
                 rejection_reason=getattr(team, "rejection_reason", None),
+                is_final_accepted=bool(getattr(team, "is_final_accepted", False)),
+                final_accepted_at=getattr(team, "final_accepted_at", None),
                 allocated_by=alloc.allocated_by,
                 allocated_at=alloc.allocated_at,
                 submitted_at=team.submitted_at,
@@ -648,6 +1113,149 @@ def update_faculty_team_counts(
     return _serialize_faculty_summary(fac, counts)
 
 
+def _compute_available_batch_student_counts(db: Session) -> tuple[int, int]:
+    """Return (second_year_total_students, third_year_total_students) from PostgreSQL Student records."""
+    rows = db.query(Student.year, Student.semester, Student.registration_number).all()
+    second_year = 0
+    third_year = 0
+    for yr, sem, reg in rows:
+        yr_clean = (yr or "").strip()
+        sem_clean = (sem or "").strip()
+        reg_clean = (reg or "").strip().upper()
+        if yr_clean == "II Year" or sem_clean == "II-II":
+            second_year += 1
+        elif yr_clean == "III Year" or sem_clean == "III-II":
+            third_year += 1
+        elif reg_clean.startswith("25") or reg_clean.startswith("26"):
+            second_year += 1
+        else:
+            third_year += 1
+    return second_year, third_year
+
+
+def get_admin_student_allocations_summary(db: Session) -> AdminYearAllocationSummary:
+    """Return year-wise available student counts, allocated sums, and per-faculty allocation rows."""
+    ii_total, iii_total = _compute_available_batch_student_counts(db)
+    faculties = (
+        db.query(Faculty)
+        .options(selectinload(Faculty.subject_allocations))
+        .order_by(Faculty.original_serial_number.asc(), Faculty.id.asc())
+        .all()
+    )
+    counts_map = _compute_faculty_counts_map(db, [f.id for f in faculties])
+    validation_map = _compute_faculty_validation_map(db, faculties)
+    items = [
+        _serialize_faculty_summary(
+            f,
+            counts_map.get(f.id, (0, 0, 0)),
+            validation_map.get(f.id),
+        )
+        for f in faculties
+    ]
+    ii_alloc = sum(int(f.ii_year_capacity or 0) for f in faculties)
+    iii_alloc = sum(int(f.iii_year_capacity or 0) for f in faculties)
+    total_avail = ii_total + iii_total
+    total_alloc = ii_alloc + iii_alloc
+    ii_unalloc = ii_total - ii_alloc
+    iii_unalloc = iii_total - iii_alloc
+    total_unalloc = total_avail - total_alloc
+
+    if ii_alloc > ii_total or iii_alloc > iii_total:
+        alloc_status = "ALLOCATION_MISMATCH"
+    elif ii_alloc == ii_total and iii_alloc == iii_total and total_avail > 0:
+        alloc_status = "FULLY_ALLOCATED"
+    else:
+        alloc_status = "PARTIALLY_ALLOCATED"
+
+    return AdminYearAllocationSummary(
+        second_year_total_students=ii_total,
+        third_year_total_students=iii_total,
+        total_available_students=total_avail,
+        second_year_allocated=ii_alloc,
+        third_year_allocated=iii_alloc,
+        total_allocated=total_alloc,
+        second_year_unallocated=ii_unalloc,
+        third_year_unallocated=iii_unalloc,
+        total_unallocated=total_unalloc,
+        allocation_status=alloc_status,
+        faculties=items,
+    )
+
+
+def update_faculty_student_allocations(
+    db: Session,
+    faculty_id: int,
+    payload: FacultyStudentAllocationUpdateRequest,
+    admin: Admin,
+) -> AdminYearAllocationSummary:
+    """Admin-only transactional update of a faculty's II-Year and III-Year student allocations."""
+    try:
+        fac = (
+            db.execute(select(Faculty).where(Faculty.id == faculty_id).with_for_update())
+            .scalars()
+            .first()
+        )
+        if fac is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Faculty not found.",
+            )
+
+        ii_total, iii_total = _compute_available_batch_student_counts(db)
+        other_sums = db.execute(
+            select(
+                func.coalesce(func.sum(Faculty.ii_year_capacity), 0),
+                func.coalesce(func.sum(Faculty.iii_year_capacity), 0),
+            ).where(Faculty.id != fac.id)
+        ).one()
+        other_ii = int(other_sums[0] or 0)
+        other_iii = int(other_sums[1] or 0)
+
+        new_ii = int(payload.ii_year_capacity)
+        new_iii = int(payload.iii_year_capacity)
+        if other_ii + new_ii > ii_total:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Second Year (25CSE) over-allocation: {other_ii + new_ii} exceeds "
+                    f"available {ii_total} students."
+                ),
+            )
+        if other_iii + new_iii > iii_total:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Third Year (24CSE) over-allocation: {other_iii + new_iii} exceeds "
+                    f"available {iii_total} students."
+                ),
+            )
+
+        fac.ii_year_capacity = new_ii
+        fac.iii_year_capacity = new_iii
+        db.add(
+            FacultyAuditLog(
+                admin_id=admin.id,
+                admin_username=admin.username,
+                faculty_id=fac.id,
+                action="UPDATE",
+                details=(
+                    f"Updated year-wise student allocations for {fac.name}: "
+                    f"II Year={new_ii}, III Year={new_iii}, Total={new_ii + new_iii}."
+                ),
+            )
+        )
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+    _invalidate_faculty_caches()
+    return get_admin_student_allocations_summary(db)
+
+
 def reset_all_faculty_team_counts(db: Session, admin: Admin) -> dict:
     """Clear manual 2P/3P/4P team count overrides so all faculty counts revert to live allocated teams."""
     updated = db.query(Faculty).update(
@@ -931,6 +1539,9 @@ def reassign_team_to_faculty(
         team.rejected_by = None
         team.rejected_at = None
         team.rejection_reason = None
+        team.is_final_accepted = False
+        team.final_accepted_at = None
+        team.final_accepted_by = None
 
         db.add(
             AllocationHistory(
@@ -1003,17 +1614,6 @@ def unallocate_team_from_faculty(
         _reset_team_allocation_state(db, team, cleared_by=admin.username)
         db.delete(alloc)
         db.add(
-            AllocationHistory(
-                team_id=team.id,
-                team_number=team.team_number,
-                previous_faculty_id=prev_fac_id,
-                new_faculty_id=None,
-                action="UNALLOCATE",
-                reason=(reason or "").strip() or "Removed manually by administrator",
-                changed_by=admin.username,
-            )
-        )
-        db.add(
             FacultyAuditLog(
                 admin_id=admin.id,
                 admin_username=admin.username,
@@ -1082,7 +1682,15 @@ def list_team_allocations_overview(
     items = []
     for t in teams:
         members_sorted = sorted(t.members, key=lambda m: m.member_order)
-        leader = next((m for m in members_sorted if m.is_leader), members_sorted[0])
+        leader = next(
+            (
+                m
+                for m in members_sorted
+                if (team.leader_student_id is not None and m.student_id == team.leader_student_id)
+                or m.is_leader
+            ),
+            members_sorted[0],
+        )
         alloc = t.faculty_allocation
         items.append(
             {
@@ -1310,7 +1918,8 @@ def _build_year_faculty_options(
         remaining = max(0, int(cap) - assigned_students)
         allocated_teams = alloc_map.get(fac.id, 0)
         max_t = int(fac.max_teams if fac.max_teams is not None else 4)
-        can_accommodate = team_size in (2, 3, 4) and remaining >= team_size
+        # PHASE 1: Student Portal must never block faculty selection based on allocated student count.
+        can_accommodate = team_size in (2, 3, 4)
         options.append(
             FacultyGuideOptionItem(
                 id=fac.id,
@@ -1433,6 +2042,16 @@ def select_student_faculty_guide(
             detail="No registered team found for your account. Please complete team registration first.",
         )
 
+    leader_member = next((m for m in team.members if m.is_leader), None)
+    is_leader = team.leader_student_id == student.id or (
+        leader_member is not None and leader_member.student_id == student.id
+    )
+    if not is_leader:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the Team Leader can select or change the project faculty guide.",
+        )
+
     if team.team_size not in (2, 3, 4):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -1492,16 +2111,8 @@ def select_student_faculty_guide(
     current_assigned_students = year_counts.get(fac.id, 0)
     if existing is not None and existing.faculty_id == fac.id:
         current_assigned_students = max(0, current_assigned_students - locked_team.team_size)
-    remaining = int(year_cap) - current_assigned_students
-    if current_assigned_students + locked_team.team_size > int(year_cap):
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Insufficient remaining {academic_year} capacity for {fac.name}: "
-                f"{max(0, remaining)} student slot(s) left, but your team has {locked_team.team_size} members."
-            ),
-        )
+    # PHASE 1: Student Portal allows faculty selection regardless of allocated student count;
+    # exact student count validation is enforced in the Faculty Portal before final acceptance.
 
     now = datetime.now(timezone.utc)
     previous_faculty_id = existing.faculty_id if existing is not None else None
@@ -2121,6 +2732,12 @@ def get_faculty_portal_dashboard(
             evaluations={},
         )
     details = get_faculty_details(db, faculty_account.faculty_id)
+    fac_row = db.query(Faculty).filter(Faculty.id == faculty_account.faculty_id).first()
+    count_validation = (
+        _compute_faculty_count_validation(db, fac_row, details.assigned_teams)
+        if fac_row is not None
+        else None
+    )
     team_ids = [t.team_id for t in details.assigned_teams]
     evaluations: dict[int, TeamEvaluationItem] = {}
     if team_ids:
@@ -2136,6 +2753,160 @@ def get_faculty_portal_dashboard(
         faculty_profile=details,
         allocated_teams=details.assigned_teams,
         evaluations=evaluations,
+        count_validation=count_validation,
+    )
+
+
+def final_accept_faculty_teams(
+    db: Session,
+    faculty_account: FacultyAccount,
+    academic_year: str | None = None,
+) -> FacultyFinalAcceptanceResponse:
+    """Transactionally verify exact student count and finalize approved teams (per-year or combined)."""
+    if faculty_account.faculty_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your faculty account is not linked to a faculty supervisor record.",
+        )
+
+    normalized_year: str | None = None
+    if academic_year is not None and academic_year.strip():
+        yr_clean = academic_year.strip().lower()
+        if yr_clean in ("second year", "ii year", "25cse"):
+            normalized_year = "Second Year"
+        elif yr_clean in ("third year", "iii year", "24cse"):
+            normalized_year = "Third Year"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="academic_year must be 'Second Year' or 'Third Year'.",
+            )
+
+    try:
+        fac = (
+            db.execute(
+                select(Faculty)
+                .where(Faculty.id == faculty_account.faculty_id)
+                .with_for_update()
+            )
+            .scalars()
+            .first()
+        )
+        if fac is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Faculty supervisor record not found.",
+            )
+
+        allocs = (
+            db.execute(
+                select(FacultyTeamAllocation)
+                .where(FacultyTeamAllocation.faculty_id == fac.id)
+                .with_for_update()
+            )
+            .scalars()
+            .all()
+        )
+        team_ids = [a.team_id for a in allocs]
+        if team_ids:
+            db.execute(
+                select(Team).where(Team.id.in_(team_ids)).with_for_update()
+            ).scalars().all()
+
+        validation = _compute_faculty_count_validation(db, fac)
+        if normalized_year == "Second Year":
+            target_summary = validation.second_year
+            if target_summary is None or not target_summary.can_final_accept:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(target_summary.blocking_reason if target_summary else None)
+                    or "Second Year (25CSE) final acceptance conditions are not satisfied.",
+                )
+            exp_cnt = target_summary.expected_student_count
+            act_cnt = target_summary.actual_student_count
+        elif normalized_year == "Third Year":
+            target_summary = validation.third_year
+            if target_summary is None or not target_summary.can_final_accept:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(target_summary.blocking_reason if target_summary else None)
+                    or "Third Year (24CSE) final acceptance conditions are not satisfied.",
+                )
+            exp_cnt = target_summary.expected_student_count
+            act_cnt = target_summary.actual_student_count
+        else:
+            if not validation.can_final_accept:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=validation.blocking_reason
+                    or "Final acceptance conditions are not satisfied.",
+                )
+            exp_cnt = validation.expected_student_count
+            act_cnt = validation.actual_student_count
+
+        now = datetime.now(timezone.utc)
+        approved_candidates = (
+            db.query(Team)
+            .options(joinedload(Team.leader))
+            .filter(Team.id.in_(team_ids), Team.approval_status == "APPROVED")
+            .all()
+        )
+        approved_teams: list[Team] = []
+        for t in approved_candidates:
+            if normalized_year is not None:
+                yr_label, is_known_yr, _ = resolve_team_academic_year(t.team_number)
+                if not is_known_yr:
+                    yr_label = (
+                        "Second Year"
+                        if _resolve_academic_year_label(t.leader, t) == "II Year"
+                        else "Third Year"
+                    )
+                if yr_label != normalized_year:
+                    continue
+            approved_teams.append(t)
+
+        for t in approved_teams:
+            t.is_final_accepted = True
+            t.final_accepted_at = now
+            t.final_accepted_by = fac.id
+
+        fac.final_accepted_at = now
+        fac.final_accepted_by = faculty_account.id
+
+        yr_tag = f"{normalized_year} " if normalized_year else ""
+        db.add(
+            FacultyAuditLog(
+                admin_id=None,
+                admin_username=faculty_account.username,
+                faculty_id=fac.id,
+                action="UPDATE",
+                details=(
+                    f"FINAL_ACCEPT ({normalized_year or 'ALL'}): Faculty {faculty_account.username} "
+                    f"finally accepted {len(approved_teams)} {yr_tag}team(s) "
+                    f"with {act_cnt}/{exp_cnt} students."
+                ),
+            )
+        )
+        db.commit()
+        _invalidate_faculty_caches()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+    return FacultyFinalAcceptanceResponse(
+        ok=True,
+        academic_year=normalized_year,
+        message=(
+            f"Final acceptance completed for {normalized_year or 'all years'}! "
+            f"{len(approved_teams)} approved team(s) ({act_cnt} students) finalized."
+        ),
+        final_accepted_teams_count=len(approved_teams),
+        expected_student_count=exp_cnt,
+        actual_student_count=act_cnt,
+        final_accepted_at=now,
     )
 
 
@@ -2211,8 +2982,18 @@ def decide_faculty_team_approval(
             detail="You can only approve or reject teams assigned to you.",
         )
 
-    current_status = getattr(locked_team, "approval_status", "PENDING") or "PENDING"
-    if current_status != "PENDING":
+    current_status = (getattr(locked_team, "approval_status", "PENDING") or "PENDING").upper()
+    if bool(getattr(locked_team, "is_final_accepted", False)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Team {locked_team.team_number} has already been finally accepted and cannot be modified.",
+        )
+    if approve and current_status != "PENDING":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Team {locked_team.team_number} has already been {current_status.lower()}.",
+        )
+    if not approve and current_status not in ("PENDING", "APPROVED"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Team {locked_team.team_number} has already been {current_status.lower()}.",
@@ -2344,17 +3125,6 @@ def clear_faculty_assigned_teams(
         for alloc in allocs:
             t_num = alloc.team.team_number if alloc.team else f"TEAM-{alloc.team_id}"
             affected_numbers.append(t_num)
-            db.add(
-                AllocationHistory(
-                    team_id=alloc.team_id,
-                    team_number=t_num,
-                    previous_faculty_id=faculty_account.faculty_id,
-                    new_faculty_id=None,
-                    action="UNALLOCATE",
-                    reason=cleaned_reason,
-                    changed_by=faculty_account.username,
-                )
-            )
             if alloc.team is not None:
                 _reset_team_allocation_state(db, alloc.team, cleared_by=faculty_account.username)
             db.delete(alloc)
@@ -2462,14 +3232,16 @@ def _reset_team_allocation_state(
     *,
     cleared_by: str,
 ) -> None:
-    """Reset a team to NOT_SELECTED while preserving historical selection/title records."""
-    now = datetime.now(timezone.utc)
+    """Reset a team to NOT_SELECTED and clear its title, selection, allocation, review, and activity history."""
     team.approval_status = "NOT_SELECTED"
     team.approved_by = None
     team.approved_at = None
     team.rejected_by = None
     team.rejected_at = None
     team.rejection_reason = None
+    team.is_final_accepted = False
+    team.final_accepted_at = None
+    team.final_accepted_by = None
     team.meeting_confirmed_by_student = False
     team.meeting_confirmed_at = None
     team.meeting_confirmed_faculty_id = None
@@ -2482,18 +3254,24 @@ def _reset_team_allocation_state(
     team.faculty_meeting_verified_at = None
     team.allocation_version = int(getattr(team, "allocation_version", 1) or 1) + 1
 
-    hist_rows = (
-        db.query(FacultySelectionHistory)
-        .filter(
-            FacultySelectionHistory.team_id == team.id,
-            FacultySelectionHistory.is_active.is_(True),
-        )
-        .all()
+    db.execute(
+        delete(ProjectTitleSubmission).where(ProjectTitleSubmission.team_id == team.id)
     )
-    for h in hist_rows:
-        h.is_active = False
-        h.cleared_by = cleared_by
-        h.cleared_at = now
+    db.execute(
+        delete(FacultySelectionHistory).where(FacultySelectionHistory.team_id == team.id)
+    )
+    db.execute(
+        delete(AllocationHistory).where(AllocationHistory.team_id == team.id)
+    )
+    db.execute(
+        delete(ProjectReview).where(ProjectReview.team_id == team.id)
+    )
+    db.execute(
+        delete(WeeklyActivity).where(WeeklyActivity.team_id == team.id)
+    )
+    db.execute(
+        delete(TeamEvaluation).where(TeamEvaluation.team_id == team.id)
+    )
 
 
 def clear_all_faculty_allocations(
@@ -2514,23 +3292,15 @@ def clear_all_faculty_allocations(
     cleared_numbers: list[str] = []
     try:
         for alloc in allocs:
-            prev_fac_id = alloc.faculty_id
             t = alloc.team
             t_num = t.team_number if t else f"TEAM-{alloc.team_id}"
             cleared_numbers.append(t_num)
             if t is not None:
                 _reset_team_allocation_state(db, t, cleared_by=admin.username)
-            db.add(
-                AllocationHistory(
-                    team_id=alloc.team_id,
-                    team_number=t_num,
-                    previous_faculty_id=prev_fac_id,
-                    new_faculty_id=None,
-                    action="UNALLOCATE",
-                    reason=cleaned_reason,
-                    changed_by=admin.username,
+            else:
+                db.execute(
+                    delete(AllocationHistory).where(AllocationHistory.team_id == alloc.team_id)
                 )
-            )
             db.delete(alloc)
 
         db.add(

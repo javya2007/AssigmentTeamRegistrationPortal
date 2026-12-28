@@ -146,6 +146,16 @@ export default function FacultyGuidePage() {
     selection,
     selection_history: selectionHistory = [],
   } = data
+  const isTeamLeader = Boolean(
+    user &&
+      team &&
+      (team.leader_registration_number === user.identifier ||
+        (team.members || []).some(
+          (m) =>
+            m.registration_number === user.identifier &&
+            (m.is_leader || m.member_order === 1)
+        ))
+  )
   const faculties = Array.isArray(data.faculties) ? data.faculties : []
   const approvalStatus = (selection?.approval_status || 'PENDING').toUpperCase()
 
@@ -253,7 +263,7 @@ export default function FacultyGuidePage() {
                     <span className="inline-flex items-center rounded-full bg-red-600 px-3.5 py-1 text-xs font-extrabold text-white">
                       Rejected
                     </span>
-                    {canChooseAnother && serverAvailable && (
+                    {canChooseAnother && serverAvailable && isTeamLeader && (
                       <button
                         type="button"
                         onClick={() => {
@@ -412,7 +422,11 @@ export default function FacultyGuidePage() {
                 </div>
               </div>
 
-              {faculties.length === 0 ? (
+              {!isTeamLeader ? (
+                <AlertBanner type="info" title="Team Leader Action Required">
+                  Only your Team Leader ({team.leader_name} — {team.leader_registration_number}) can select or change the project faculty guide. You have read-only access to the faculty allocation status.
+                </AlertBanner>
+              ) : faculties.length === 0 ? (
                 <AlertBanner type="warning">
                   Faculty selection will be available soon.
                 </AlertBanner>
@@ -445,11 +459,7 @@ export default function FacultyGuidePage() {
                         const labelParts = [
                           fac.name,
                           fac.designation || fac.department,
-                          fac.can_accommodate
-                            ? `${fac.remaining_slots} of ${fac.total_capacity} student slots left`
-                            : fac.remaining_slots > 0
-                            ? `Insufficient (${fac.remaining_slots} left, need ${team.team_size})`
-                            : 'Full (0 slots left)',
+                          ...(fac.can_accommodate ? [] : ['Full']),
                         ]
                         return (
                           <option
@@ -471,14 +481,6 @@ export default function FacultyGuidePage() {
                           </p>
                           <p className="text-slate-600">
                             {selectedFaculty.designation || 'Faculty'} • {selectedFaculty.department}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="font-bold text-emerald-700">
-                            {selectedFaculty.remaining_slots} / {selectedFaculty.total_capacity} {selectedFaculty.academic_year} student slots available
-                          </p>
-                          <p className="text-slate-500">
-                            Assigning {team.team_size} student(s)
                           </p>
                         </div>
                       </div>

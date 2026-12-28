@@ -33,6 +33,7 @@ from app.schemas import (
     EmailDeliverySummary,
     EmailLogItem,
     TeamContactUpdateRequest,
+    TeamMemberInput,
     TeamMemberResponse,
     TeamResponse,
     TeamSubmitRequest,
@@ -1149,3 +1150,147 @@ def update_team_member_contact(
 
     refreshed = get_student_team(db, student.id)
     return serialize_team(refreshed or team)
+
+
+def add_member_to_existing_team(
+    db: Session,
+    student: Student,
+    payload: TeamMemberInput,
+) -> TeamResponse:
+    """Allow only the team leader to add a new eligible member up to max size 4."""
+    team = get_student_team(db, student.id, student.registration_number)
+    if team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="You are not currently registered in a team.",
+        )
+
+    leader_member = next((m for m in team.members if m.is_leader), None)
+    is_leader = team.leader_student_id == student.id or (
+        leader_member is not None and leader_member.student_id == student.id
+    )
+    if not is_leader:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the team leader can add new members to the team.",
+        )
+
+    locked_team = (
+        db.execute(select(Team).where(Team.id == team.id).with_for_update())
+        .scalars()
+        .first()
+    )
+    if locked_team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Team not found.",
+        )
+
+    if int(locked_team.team_size or 0) >= 4:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Team has already reached the maximum permitted size of 4 members.",
+        )
+
+    reg_no = normalize_reg_no(payload.registration_number)
+    target_student = (
+        db.query(Student)
+        .filter(Student.registration_number == reg_no)
+        .first()
+    )
+    if target_student is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=NOT_FOUND_MESSAGE,
+        )
+
+    existing_membership = (
+        db.query(TeamMember)
+        .filter(
+            (TeamMember.student_id == target_student.id)
+            | (func.upper(TeamMember.registration_number) == reg_no)
+        )
+        .first()
+    )
+    if existing_membership is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=ALREADY_REGISTERED_MESSAGE,
+        )
+
+    email_conflict, mobile_conflict = find_contact_conflicts(
+        db,
+        email=str(payload.email),
+        mobile_number=payload.mobile_number,
+        exclude_student_id=target_student.id,
+    )
+    if mobile_conflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=DUPLICATE_MOBILE_MESSAGE,
+        )
+    if email_conflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=DUPLICATE_EMAIL_MESSAGE,
+        )
+    if (
+        db.query(TeamMember)
+        .filter(func.lower(TeamMember.github_url) == payload.github_url.lower())
+        .first()
+        is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This GitHub profile URL is already registered by another student.",
+        )
+    if (
+        db.query(TeamMember)
+        .filter(func.lower(TeamMember.linkedin_url) == payload.linkedin_url.lower())
+        .first()
+        is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This LinkedIn profile URL is already registered by another student.",
+        )
+
+    next_order = len(locked_team.members) + 1
+    if next_order > 4:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Team has already reached the maximum permitted size of 4 members.",
+        )
+
+    resolved_section = target_student.section or payload.section or "A1"
+    resolved_group = resolve_student_group_display(
+        target_student.group_name, resolved_section
+    )
+    new_member = TeamMember(
+        team_id=locked_team.id,
+        student_id=target_student.id,
+        is_leader=False,
+        member_order=next_order,
+        student_name=target_student.name or payload.student_name or reg_no,
+        registration_number=target_student.registration_number,
+        gender=target_student.gender or payload.gender or "Male",
+        mobile_number=payload.mobile_number,
+        email=str(payload.email),
+        cgpa=target_student.cgpa if target_student.cgpa is not None else payload.cgpa,
+        section=resolved_section,
+        group_name=resolved_group,
+        github_url=payload.github_url,
+        linkedin_url=payload.linkedin_url,
+    )
+    db.add(new_member)
+    locked_team.team_size = next_order
+    locked_team.updated_at = datetime.now(timezone.utc)
+    locked_team.updated_by = student.registration_number
+    target_student.mobile_number = payload.mobile_number
+    target_student.email = str(payload.email)
+
+    db.commit()
+    cache_delete("admin:stats:v2", "faculty:dashboard:v1")
+
+    refreshed = get_student_team(db, student.id, student.registration_number)
+    return serialize_team(refreshed or locked_team)

@@ -130,6 +130,9 @@ export default function AdminFacultyPage() {
   const [countDrafts, setCountDrafts] = useState({})
   const [savingCountId, setSavingCountId] = useState(null)
   const [resettingCounts, setResettingCounts] = useState(false)
+  const [yearAllocSummary, setYearAllocSummary] = useState(null)
+  const [yearAllocDrafts, setYearAllocDrafts] = useState({})
+  const [savingYearAllocId, setSavingYearAllocId] = useState(null)
 
   // Team allocation filters
   const [teamSearch, setTeamSearch] = useState('')
@@ -358,7 +361,7 @@ export default function AdminFacultyPage() {
       setError('')
     }
     try {
-      const [ovData, listData, selectData, srvData] = await Promise.all([
+      const [ovData, listData, selectData, srvData, yearAllocData] = await Promise.all([
         api.getFacultyOverview(),
         api.getFaculties({
           search: debouncedSearch.trim(),
@@ -371,6 +374,7 @@ export default function AdminFacultyPage() {
         }),
         api.getFaculties({ status: 'Active', sort_by: 'serial', sort_dir: 'asc' }),
         api.getAdminServerStatus().catch(() => null),
+        api.getAdminStudentAllocations().catch(() => null),
       ])
       setOverview(ovData)
       setFaculties(listData.items || [])
@@ -378,6 +382,7 @@ export default function AdminFacultyPage() {
       setTotalCount(listData.total || 0)
       setAllFacultiesForSelect(Array.isArray(selectData) ? selectData : [])
       if (srvData) setServerStatus(srvData)
+      if (yearAllocData) setYearAllocSummary(yearAllocData)
     } catch (err) {
       if (!silent) setError(err.message || 'Failed to load faculty data.')
     } finally {
@@ -429,6 +434,53 @@ export default function AdminFacultyPage() {
       enabled: savingCountId === null,
     }
   )
+
+  const handleYearAllocDraftChange = (fac, field, val) => {
+    const parsed = Math.max(0, Math.min(500, parseInt(val || '0', 10) || 0))
+    setYearAllocDrafts((prev) => ({
+      ...prev,
+      [fac.id]: {
+        ii_year_capacity:
+          prev[fac.id]?.ii_year_capacity !== undefined
+            ? prev[fac.id].ii_year_capacity
+            : fac.ii_year_capacity ?? 0,
+        iii_year_capacity:
+          prev[fac.id]?.iii_year_capacity !== undefined
+            ? prev[fac.id].iii_year_capacity
+            : fac.iii_year_capacity ?? 0,
+        [field]: parsed,
+      },
+    }))
+  }
+
+  const handleSaveYearAlloc = async (fac) => {
+    const draft = yearAllocDrafts[fac.id]
+    const iiVal = draft?.ii_year_capacity !== undefined ? draft.ii_year_capacity : (fac.ii_year_capacity ?? 0)
+    const iiiVal = draft?.iii_year_capacity !== undefined ? draft.iii_year_capacity : (fac.iii_year_capacity ?? 0)
+    setSavingYearAllocId(fac.id)
+    setError('')
+    setNotice('')
+    try {
+      const updated = await api.updateFacultyStudentAllocations(fac.id, {
+        ii_year_capacity: iiVal,
+        iii_year_capacity: iiiVal,
+      })
+      setYearAllocSummary(updated)
+      setYearAllocDrafts((prev) => {
+        const copy = { ...prev }
+        delete copy[fac.id]
+        return copy
+      })
+      setNotice(
+        `Saved year-wise student allocation for ${fac.name}: II Year = ${iiVal}, III Year = ${iiiVal}, Total = ${iiVal + iiiVal}.`
+      )
+      await loadCoreData({ silent: true })
+    } catch (err) {
+      setError(err.message || `Failed to save student allocation for ${fac.name}.`)
+    } finally {
+      setSavingYearAllocId(null)
+    }
+  }
 
   const refreshAll = async () => {
     await loadCoreData()
@@ -1190,6 +1242,149 @@ export default function AdminFacultyPage() {
             </div>
           </div>
 
+          {/* Year-Wise Student Allocation Summary & Table (25CSE & 24CSE) */}
+          {yearAllocSummary && (
+            <div className="portal-card p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-[#010D47]">
+                    Faculty-Wise Student Allocation (25CSE &amp; 24CSE)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Available PostgreSQL students: 25CSE (Second Year) = {yearAllocSummary.second_year_total_students} • 24CSE (Third Year) = {yearAllocSummary.third_year_total_students}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-extrabold ${
+                    yearAllocSummary.allocation_status === 'FULLY_ALLOCATED'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : yearAllocSummary.allocation_status === 'ALLOCATION_MISMATCH'
+                      ? 'bg-red-100 text-red-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {yearAllocSummary.allocation_status === 'FULLY_ALLOCATED'
+                    ? 'Fully Allocated'
+                    : yearAllocSummary.allocation_status === 'ALLOCATION_MISMATCH'
+                    ? 'Allocation Mismatch'
+                    : 'Partially Allocated'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 text-xs">
+                <div className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3">
+                  <div className="font-bold uppercase text-slate-500">Second Year (25CSE)</div>
+                  <div className="mt-1 text-lg font-black text-[#010D47]">
+                    {yearAllocSummary.second_year_allocated} / {yearAllocSummary.second_year_total_students}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3">
+                  <div className="font-bold uppercase text-slate-500">Third Year (24CSE)</div>
+                  <div className="mt-1 text-lg font-black text-[#010D47]">
+                    {yearAllocSummary.third_year_allocated} / {yearAllocSummary.third_year_total_students}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3">
+                  <div className="font-bold uppercase text-slate-500">Total Available</div>
+                  <div className="mt-1 text-lg font-black text-[#010D47]">
+                    {yearAllocSummary.total_available_students}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3">
+                  <div className="font-bold uppercase text-slate-500">Total Allocated</div>
+                  <div className="mt-1 text-lg font-black text-emerald-700">
+                    {yearAllocSummary.total_allocated}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3">
+                  <div className="font-bold uppercase text-slate-500">Not Allocated</div>
+                  <div
+                    className={`mt-1 text-lg font-black ${
+                      yearAllocSummary.total_unallocated === 0
+                        ? 'text-emerald-700'
+                        : yearAllocSummary.total_unallocated < 0
+                        ? 'text-red-700'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {yearAllocSummary.total_unallocated}
+                  </div>
+                </div>
+              </div>
+
+              {yearAllocSummary.total_unallocated > 0 && (
+                <AlertBanner type="warning">
+                  {yearAllocSummary.total_unallocated} student(s) remain unallocated (25CSE: {yearAllocSummary.second_year_unallocated}, 24CSE: {yearAllocSummary.third_year_unallocated}).
+                </AlertBanner>
+              )}
+
+              <div className="max-h-[420px] overflow-auto rounded-xl border border-slate-200">
+                <table className="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
+                  <thead className="bg-[#010D47] text-white sticky top-0 z-10">
+                    <tr className="text-left text-xs font-bold uppercase tracking-wider">
+                      <th className="px-3 py-2.5">S.No</th>
+                      <th className="px-3 py-2.5">Faculty Name</th>
+                      <th className="px-3 py-2.5 text-center">Second Year (25CSE)</th>
+                      <th className="px-3 py-2.5 text-center">Third Year (24CSE)</th>
+                      <th className="px-3 py-2.5 text-center">Total Students</th>
+                      <th className="px-3 py-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {(yearAllocSummary.faculties || []).map((f, idx) => {
+                      const d = yearAllocDrafts[f.id]
+                      const iiVal = d?.ii_year_capacity !== undefined ? d.ii_year_capacity : (f.ii_year_capacity ?? 0)
+                      const iiiVal = d?.iii_year_capacity !== undefined ? d.iii_year_capacity : (f.iii_year_capacity ?? 0)
+                      const isDirty = d !== undefined
+                      const saving = savingYearAllocId === f.id
+                      return (
+                        <tr key={f.id} className="hover:bg-slate-50/70">
+                          <td className="px-3 py-2 font-bold text-[#010D47]">{idx + 1}</td>
+                          <td className="px-3 py-2 font-semibold text-slate-900">{f.name}</td>
+                          <td className="px-2 py-2 text-center">
+                            <input
+                              type="number"
+                              min={0}
+                              max={500}
+                              value={iiVal}
+                              disabled={saving}
+                              onChange={(e) => handleYearAllocDraftChange(f, 'ii_year_capacity', e.target.value)}
+                              className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-center text-xs font-bold text-[#010D47]"
+                            />
+                          </td>
+                          <td className="px-2 py-2 text-center">
+                            <input
+                              type="number"
+                              min={0}
+                              max={500}
+                              value={iiiVal}
+                              disabled={saving}
+                              onChange={(e) => handleYearAllocDraftChange(f, 'iii_year_capacity', e.target.value)}
+                              className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-center text-xs font-bold text-[#010D47]"
+                            />
+                          </td>
+                          <td className="px-3 py-2 text-center font-extrabold text-[#FF6600]">
+                            {Number(iiVal) + Number(iiiVal)}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <button
+                              type="button"
+                              disabled={saving || !isDirty}
+                              onClick={() => handleSaveYearAlloc(f)}
+                              className="rounded-lg bg-[#010D47] px-3 py-1 text-xs font-bold text-[#00FFFF] hover:bg-[#021670] disabled:opacity-40 cursor-pointer"
+                            >
+                              {saving ? 'Saving...' : 'Save'}
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {/* Faculty-wise Allocation Table (Matches Reference Layout) */}
           <div className="portal-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1399,6 +1594,8 @@ export default function AdminFacultyPage() {
                         <th className="px-3 py-2.5 text-center">4P</th>
                         <th className="px-3 py-2.5 text-center">Teams</th>
                         <th className="px-3 py-2.5 text-center">Students</th>
+                        <th className="px-3 py-2.5 text-center">Exp / Act (Diff)</th>
+                        <th className="px-3 py-2.5 text-center">P / A / R</th>
                         <th className="px-3 py-2.5">Status</th>
                         <th className="px-3 py-2.5 text-right">Actions</th>
                       </tr>
@@ -1478,16 +1675,55 @@ export default function AdminFacultyPage() {
                             <td className="px-3 py-2.5 text-center font-extrabold text-[#FF6600]">
                               {rowCounts.total_students}
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td className="px-3 py-2.5 text-center text-xs font-bold whitespace-nowrap">
+                              <span className="text-[#010D47]">
+                                {f.expected_student_count ?? 0} / {f.actual_student_count ?? 0}
+                              </span>{' '}
                               <span
-                                className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                                  f.status === 'Active'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-slate-200 text-slate-700'
-                                }`}
+                                className={
+                                  (f.student_count_difference ?? 0) === 0
+                                    ? 'text-emerald-700'
+                                    : 'text-red-700'
+                                }
                               >
-                                {f.status}
+                                ({f.student_count_difference >= 0 ? `+${f.student_count_difference ?? 0}` : f.student_count_difference})
                               </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-center text-xs font-semibold whitespace-nowrap">
+                              <span className="text-amber-700">{f.pending_teams_count ?? 0}</span> /{' '}
+                              <span className="text-emerald-700">{f.approved_teams_count ?? 0}</span> /{' '}
+                              <span className="text-red-700">{f.rejected_teams_count ?? 0}</span>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex flex-col gap-1">
+                                <span
+                                  className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                    f.status === 'Active'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  {f.status}
+                                </span>
+                                <span
+                                  className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    f.ii_year_final_accepted
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  25CSE: {f.ii_year_final_accepted ? 'Accepted' : 'Not Accepted'}
+                                </span>
+                                <span
+                                  className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    f.iii_year_final_accepted
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  24CSE: {f.iii_year_final_accepted ? 'Accepted' : 'Not Accepted'}
+                                </span>
+                              </div>
                             </td>
                             <td className="px-3 py-2.5 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-1.5">

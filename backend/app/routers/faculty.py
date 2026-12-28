@@ -24,11 +24,13 @@ from app.schemas import (
     FacultyDetailResponse,
     FacultyImportResponse,
     FacultySlotsImportResponse,
+    FacultyStudentAllocationUpdateRequest,
     FacultySummaryItem,
     FacultyTeamAssignRequest,
     FacultyTeamCountsUpdateRequest,
     FacultyTeamReassignRequest,
     FacultyUpdateRequest,
+    AdminYearAllocationSummary,
 )
 from app.services.email_service import dispatch_faculty_allocation_emails_background
 from app.services.faculty_import_service import import_faculty_from_excel
@@ -48,6 +50,7 @@ from app.services.faculty_service import (
     delete_faculty_account,
     get_faculty_dashboard_overview,
     get_faculty_details,
+    get_admin_student_allocations_summary,
     list_allocation_history,
     list_faculties,
     list_faculty_accounts,
@@ -60,6 +63,7 @@ from app.services.faculty_service import (
     unallocate_team_from_faculty,
     update_faculty,
     update_faculty_account_email,
+    update_faculty_student_allocations,
     update_faculty_team_counts,
 )
 
@@ -86,6 +90,50 @@ def admin_faculty_overview(
     db: Session = Depends(get_db),
 ):
     return get_faculty_dashboard_overview(db)
+
+
+@router.get(
+    "/student-allocations",
+    response_model=AdminYearAllocationSummary,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_get_student_allocations(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return get_admin_student_allocations_summary(db)
+
+
+@router.put(
+    "/{faculty_id}/student-allocations",
+    response_model=AdminYearAllocationSummary,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_write",
+                60,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_update_faculty_student_allocations(
+    faculty_id: int,
+    payload: FacultyStudentAllocationUpdateRequest,
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return update_faculty_student_allocations(db, faculty_id, payload, admin)
 
 
 @router.get(

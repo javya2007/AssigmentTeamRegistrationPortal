@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useAutoRefresh } from '../../hooks/useAutoRefresh'
-import { ArrowRight, BookOpen, Crown, ExternalLink, Lock, Pencil, ShieldCheck } from 'lucide-react'
+import { ArrowRight, BookOpen, Crown, ExternalLink, Lock, Pencil, ShieldCheck, UserPlus } from 'lucide-react'
 import { api } from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
 import { formatCgpaDisplay } from '../../services/validation'
@@ -25,6 +25,16 @@ export default function TeamStatusPage() {
   const [editLinkedin, setEditLinkedin] = useState('')
   const [editError, setEditError] = useState('')
   const [savingEdit, setSavingEdit] = useState(false)
+  const [addMemberOpen, setAddMemberOpen] = useState(false)
+  const [addRegNo, setAddRegNo] = useState('')
+  const [addVerifiedStudent, setAddVerifiedStudent] = useState(null)
+  const [verifyingAddMember, setVerifyingAddMember] = useState(false)
+  const [addMobile, setAddMobile] = useState('')
+  const [addEmail, setAddEmail] = useState('')
+  const [addGithub, setAddGithub] = useState('')
+  const [addLinkedin, setAddLinkedin] = useState('')
+  const [addMemberError, setAddMemberError] = useState('')
+  const [savingAddMember, setSavingAddMember] = useState(false)
   const [titleInput, setTitleInput] = useState('')
   const [titleDescInput, setTitleDescInput] = useState('')
   const [titleSubmitting, setTitleSubmitting] = useState(false)
@@ -135,6 +145,65 @@ export default function TeamStatusPage() {
       setEditEmail(found.email || '')
       setEditGithub(found.github_url || '')
       setEditLinkedin(found.linkedin_url || '')
+    }
+  }
+
+  const handleVerifyAddMember = async () => {
+    const cleanedReg = addRegNo.trim().toUpperCase()
+    setAddMemberError('')
+    setAddVerifiedStudent(null)
+    if (!cleanedReg) {
+      setAddMemberError('Enter the student registration number.')
+      return
+    }
+    setVerifyingAddMember(true)
+    try {
+      const res = await api.verifyMember(cleanedReg)
+      if (!res?.valid) {
+        setAddMemberError(res?.message || 'Student is not eligible to join this team.')
+        return
+      }
+      setAddVerifiedStudent(res)
+    } catch (err) {
+      setAddMemberError(err.message || 'Unable to verify student registration number.')
+    } finally {
+      setVerifyingAddMember(false)
+    }
+  }
+
+  const handleAddMemberSubmit = async (e) => {
+    e.preventDefault()
+    if (!addVerifiedStudent) {
+      setAddMemberError('Please verify the student registration number first.')
+      return
+    }
+    setAddMemberError('')
+    setSavingAddMember(true)
+    try {
+      const updated = await api.addStudentTeamMember({
+        registration_number: addVerifiedStudent.registration_number,
+        student_name: addVerifiedStudent.student_name,
+        gender: addVerifiedStudent.preloaded_gender,
+        section: addVerifiedStudent.preloaded_section,
+        cgpa: addVerifiedStudent.preloaded_cgpa,
+        mobile_number: addMobile.trim(),
+        email: addEmail.trim(),
+        github_url: addGithub.trim(),
+        linkedin_url: addLinkedin.trim(),
+      })
+      setTeam(updated)
+      setAddMemberOpen(false)
+      setAddRegNo('')
+      setAddVerifiedStudent(null)
+      setAddMobile('')
+      setAddEmail('')
+      setAddGithub('')
+      setAddLinkedin('')
+      setNotice('New team member added successfully.')
+    } catch (err) {
+      setAddMemberError(err.message || 'Unable to add team member.')
+    } finally {
+      setSavingAddMember(false)
     }
   }
 
@@ -257,73 +326,43 @@ export default function TeamStatusPage() {
               <p className="text-xs text-slate-200">
                 {team.leader_registration_number}
               </p>
-              {isTeamLeader && (
-                <button
-                  type="button"
-                  onClick={() => openEditModal()}
-                  className="mt-1 inline-flex items-center gap-1.5 rounded-xl bg-[#FF6600] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#e55a00] transition cursor-pointer"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  Edit Team Details
-                </button>
-              )}
             </div>
           </div>
         </div>
 
         <div className="p-4 sm:p-8 space-y-6">
-          {/* Team Approval Status Banner */}
-          {(() => {
-            const approval = (team.approval_status || 'PENDING').toUpperCase()
-            const tone =
-              approval === 'APPROVED'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : approval === 'REJECTED'
-                ? 'border-red-200 bg-red-50 text-red-900'
-                : 'border-amber-200 bg-amber-50 text-amber-900'
-            const label =
-              approval === 'APPROVED'
-                ? 'Approved by Faculty'
-                : approval === 'REJECTED'
-                ? 'Rejected by Faculty'
-                : 'Pending Faculty Approval'
-            return (
-              <div className={`rounded-2xl border p-4 ${tone}`}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-[11px] font-bold uppercase tracking-wider opacity-80">
-                      Faculty Approval Status
-                    </p>
-                    <p className="text-base font-extrabold">{label}</p>
-                  </div>
-                  <div className="text-left sm:text-right text-xs">
-                    {team.allocated_faculty_name ? (
-                      <p>
-                        Assigned Faculty: <strong>{team.allocated_faculty_name}</strong>
-                      </p>
-                    ) : (
-                      <p className="opacity-80">No faculty guide assigned yet</p>
-                    )}
-                    {approval === 'APPROVED' && team.approved_at && (
-                      <p className="opacity-80">
-                        Approved on {new Date(team.approved_at).toLocaleString()}
-                      </p>
-                    )}
-                    {approval === 'REJECTED' && team.rejected_at && (
-                      <p className="opacity-80">
-                        Rejected on {new Date(team.rejected_at).toLocaleString()}
-                      </p>
-                    )}
-                  </div>
-                </div>
-                {approval === 'REJECTED' && team.rejection_reason && (
-                  <p className="mt-2 rounded-xl bg-white/70 px-3 py-2 text-xs font-semibold text-red-900">
-                    Rejection Reason: {team.rejection_reason}
-                  </p>
-                )}
-              </div>
-            )
-          })()}
+          {/* Team Members Header + Add Member (Team Leader Only) */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-extrabold text-[#010D47]">
+                Team Members ({team.members?.length || 0} / 4)
+              </h2>
+              <p className="text-xs text-slate-500">
+                {isTeamLeader
+                  ? 'As Team Leader, you can edit permitted member contact details or add members up to 4.'
+                  : 'Read-only view. Only the Team Leader can add members or edit contact details.'}
+              </p>
+            </div>
+            {isTeamLeader && (team.team_size || 0) < 4 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAddRegNo('')
+                  setAddVerifiedStudent(null)
+                  setAddMobile('')
+                  setAddEmail('')
+                  setAddGithub('')
+                  setAddLinkedin('')
+                  setAddMemberError('')
+                  setAddMemberOpen(true)
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#010D47] px-3.5 py-2 text-xs font-bold text-[#00FFFF] hover:bg-[#021670] transition cursor-pointer"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Add Member
+              </button>
+            )}
+          </div>
 
           {/* Mobile Member Cards (< 768px) */}
           <div className="md:hidden space-y-3">
@@ -379,23 +418,35 @@ export default function TeamStatusPage() {
                   <div>{m.mobile_number}</div>
                   <div className="text-slate-500">{m.email}</div>
                 </div>
-                <div className="flex flex-wrap gap-4 pt-1 text-xs">
-                  <a
-                    href={m.github_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-bold text-[#010D47] hover:text-[#FF6600]"
-                  >
-                    GitHub <ExternalLink className="h-3 w-3" />
-                  </a>
-                  <a
-                    href={m.linkedin_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-bold text-[#010D47] hover:text-[#FF6600]"
-                  >
-                    LinkedIn <ExternalLink className="h-3 w-3" />
-                  </a>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
+                  <div className="flex flex-wrap gap-4">
+                    <a
+                      href={m.github_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-bold text-[#010D47] hover:text-[#FF6600]"
+                    >
+                      GitHub <ExternalLink className="h-3 w-3" />
+                    </a>
+                    <a
+                      href={m.linkedin_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-bold text-[#010D47] hover:text-[#FF6600]"
+                    >
+                      LinkedIn <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                  {isTeamLeader && (
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(m)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#FF6600] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#e55a00] transition cursor-pointer"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      Edit
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -413,6 +464,7 @@ export default function TeamStatusPage() {
                   <th className="px-4 py-3">CGPA</th>
                   <th className="px-4 py-3">Contact</th>
                   <th className="px-4 py-3">Profiles</th>
+                  {isTeamLeader && <th className="px-4 py-3 text-right">Edit</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 bg-white">
@@ -473,6 +525,18 @@ export default function TeamStatusPage() {
                         </a>
                       </div>
                     </td>
+                    {isTeamLeader && (
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(m)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#FF6600] px-2.5 py-1.5 text-xs font-bold text-white hover:bg-[#e55a00] transition cursor-pointer"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Edit
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -1197,19 +1261,20 @@ export default function TeamStatusPage() {
 
             <div>
               <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
-                Team Member
+                Editing Team Member
               </label>
-              <select
-                value={editMemberId}
-                onChange={(e) => handleSelectEditMember(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-[#010D47]"
-              >
-                {(team.members || []).map((m) => (
-                  <option key={m.id} value={String(m.id)}>
-                    {m.student_name} ({m.registration_number}){m.is_leader ? ' — Leader' : ''}
-                  </option>
-                ))}
-              </select>
+              {(() => {
+                const selectedMember = (team.members || []).find(
+                  (m) => String(m.id) === String(editMemberId)
+                )
+                return (
+                  <div className="rounded-xl border border-slate-200 bg-[#F5F7FC] px-3 py-2 text-sm font-bold text-[#010D47]">
+                    {selectedMember
+                      ? `${selectedMember.student_name} (${selectedMember.registration_number})${selectedMember.is_leader ? ' — Leader' : ''}`
+                      : 'Selected Member'}
+                  </div>
+                )
+              })()}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1284,6 +1349,135 @@ export default function TeamStatusPage() {
                 className="btn-primary px-4 py-2 text-xs"
               >
                 {savingEdit ? 'Saving...' : 'Save Contact Details'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {addMemberOpen && isTeamLeader && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleAddMemberSubmit}
+            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div>
+              <h3 className="text-lg font-extrabold text-[#010D47]">
+                Add Team Member
+              </h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Add an eligible student to Team {team.team_number} (maximum 4 members).
+              </p>
+            </div>
+
+            {addMemberError && <AlertBanner type="error">{addMemberError}</AlertBanner>}
+
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                Student Registration Number
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={addRegNo}
+                  onChange={(e) => {
+                    setAddRegNo(e.target.value)
+                    setAddVerifiedStudent(null)
+                  }}
+                  placeholder="e.g., 24091A0501"
+                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase"
+                />
+                <button
+                  type="button"
+                  disabled={verifyingAddMember}
+                  onClick={handleVerifyAddMember}
+                  className="rounded-xl bg-[#010D47] px-3.5 py-2 text-xs font-bold text-[#00FFFF] hover:bg-[#021670] cursor-pointer"
+                >
+                  {verifyingAddMember ? 'Checking...' : 'Verify'}
+                </button>
+              </div>
+              {addVerifiedStudent && (
+                <p className="mt-1.5 text-xs font-semibold text-emerald-700">
+                  Verified: {addVerifiedStudent.student_name} ({addVerifiedStudent.preloaded_section || '—'} • {addVerifiedStudent.preloaded_gender || '—'})
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                  Mobile Number *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={addMobile}
+                  onChange={(e) => setAddMobile(e.target.value)}
+                  placeholder="10-digit mobile"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                  Email ID *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={addEmail}
+                  onChange={(e) => setAddEmail(e.target.value)}
+                  placeholder="student@rgmcet.edu.in"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                GitHub URL *
+              </label>
+              <input
+                type="text"
+                required
+                value={addGithub}
+                onChange={(e) => setAddGithub(e.target.value)}
+                placeholder="https://github.com/username"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#010D47] mb-1">
+                LinkedIn URL *
+              </label>
+              <input
+                type="text"
+                required
+                value={addLinkedin}
+                onChange={(e) => setAddLinkedin(e.target.value)}
+                placeholder="https://www.linkedin.com/in/username"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={savingAddMember}
+                onClick={() => setAddMemberOpen(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingAddMember || !addVerifiedStudent}
+                className="btn-primary px-4 py-2 text-xs"
+              >
+                {savingAddMember ? 'Adding...' : 'Add Member'}
               </button>
             </div>
           </form>

@@ -629,6 +629,8 @@ class TeamResponse(BaseModel):
     approved_at: datetime | None = None
     rejected_at: datetime | None = None
     rejection_reason: str | None = None
+    is_final_accepted: bool = False
+    final_accepted_at: datetime | None = None
     submitted_at: datetime
     updated_at: datetime | None = None
     updated_by: str | None = None
@@ -1024,6 +1026,24 @@ class FacultySummaryItem(BaseModel):
     iii_year_assigned_students: int = 0
     is_eligible_for_selection: bool = True
     assisting_faculty_note: str | None = None
+    expected_student_count: int = 0
+    actual_student_count: int = 0
+    student_count_difference: int = 0
+    pending_teams_count: int = 0
+    approved_teams_count: int = 0
+    rejected_teams_count: int = 0
+    final_accepted: bool = False
+    final_accepted_at: datetime | None = None
+    ii_year_final_accepted: bool = False
+    ii_year_final_accepted_at: datetime | None = None
+    iii_year_final_accepted: bool = False
+    iii_year_final_accepted_at: datetime | None = None
+    ii_year_pending_teams: int = 0
+    ii_year_approved_teams: int = 0
+    ii_year_rejected_teams: int = 0
+    iii_year_pending_teams: int = 0
+    iii_year_approved_teams: int = 0
+    iii_year_rejected_teams: int = 0
     subjects: list[FacultySubjectItem] = []
     created_at: datetime
     updated_at: datetime
@@ -1045,6 +1065,8 @@ class FacultyAllocatedTeamItem(BaseModel):
     approved_at: datetime | None = None
     rejected_at: datetime | None = None
     rejection_reason: str | None = None
+    is_final_accepted: bool = False
+    final_accepted_at: datetime | None = None
     allocated_by: str
     allocated_at: datetime
     submitted_at: datetime
@@ -1782,12 +1804,89 @@ class ProjectTitleSummary(BaseModel):
     history: list[ProjectTitleSubmissionItem] = []
 
 
+class YearCountValidationSummary(BaseModel):
+    academic_year: str
+    batch_label: str
+    expected_student_count: int = 0
+    actual_student_count: int = 0
+    difference: int = 0
+    is_matched: bool = False
+    total_teams: int = 0
+    pending_teams: int = 0
+    approved_teams: int = 0
+    rejected_teams: int = 0
+    final_accepted_teams: int = 0
+    already_final_accepted: bool = False
+    final_accepted_at: datetime | None = None
+    duplicate_registration_numbers: list[str] = []
+    inconsistent_team_numbers: list[str] = []
+    can_final_accept: bool = False
+    blocking_reason: str | None = None
+
+
+class FacultyCountValidationSummary(BaseModel):
+    expected_student_count: int = 0
+    actual_student_count: int = 0
+    assigned_student_count: int = 0
+    difference: int = 0
+    expected_ii_year_students: int = 0
+    actual_ii_year_students: int = 0
+    ii_year_difference: int = 0
+    expected_iii_year_students: int = 0
+    actual_iii_year_students: int = 0
+    iii_year_difference: int = 0
+    is_matched: bool = False
+    total_teams: int = 0
+    pending_teams: int = 0
+    approved_teams: int = 0
+    rejected_teams: int = 0
+    final_accepted_teams: int = 0
+    already_final_accepted: bool = False
+    final_accepted_at: datetime | None = None
+    duplicate_registration_numbers: list[str] = []
+    inconsistent_team_numbers: list[str] = []
+    can_final_accept: bool = False
+    blocking_reason: str | None = None
+    second_year: YearCountValidationSummary | None = None
+    third_year: YearCountValidationSummary | None = None
+
+
+class FacultyStudentAllocationUpdateRequest(BaseModel):
+    ii_year_capacity: int = Field(..., ge=0, le=500)
+    iii_year_capacity: int = Field(..., ge=0, le=500)
+
+
+class AdminYearAllocationSummary(BaseModel):
+    second_year_total_students: int = 0
+    third_year_total_students: int = 0
+    total_available_students: int = 0
+    second_year_allocated: int = 0
+    third_year_allocated: int = 0
+    total_allocated: int = 0
+    second_year_unallocated: int = 0
+    third_year_unallocated: int = 0
+    total_unallocated: int = 0
+    allocation_status: Literal["FULLY_ALLOCATED", "PARTIALLY_ALLOCATED", "ALLOCATION_MISMATCH"] = "PARTIALLY_ALLOCATED"
+    faculties: list[FacultySummaryItem] = []
+
+
+class FacultyFinalAcceptanceResponse(BaseModel):
+    ok: bool = True
+    message: str
+    academic_year: str | None = None
+    final_accepted_teams_count: int
+    expected_student_count: int
+    actual_student_count: int
+    final_accepted_at: datetime
+
+
 class FacultyPortalDashboardResponse(BaseModel):
     account: FacultyAccountItem
     faculty_selection_status: str = "RUNNING"
     faculty_profile: FacultySummaryItem | None = None
     allocated_teams: list[FacultyAllocatedTeamItem] = []
     evaluations: dict[int, TeamEvaluationItem] = {}
+    count_validation: FacultyCountValidationSummary | None = None
 
 
 class AdminRecentVisitItem(BaseModel):

@@ -14,6 +14,7 @@ from app.schemas import (
     StudentMyTeamStatusResponse,
     StudentProfileResponse,
     TeamContactUpdateRequest,
+    TeamMemberInput,
     TeamResponse,
     TeamReviewsSummaryResponse,
     WeeklyActivityItem,
@@ -31,6 +32,7 @@ from app.services.weekly_activity_service import (
 from app.services.faculty_visit_service import get_student_team_visits
 from app.services.project_review_service import list_student_team_reviews
 from app.services.team_service import (
+    add_member_to_existing_team,
     get_student_team,
     serialize_team,
     update_team_member_contact,
@@ -167,6 +169,29 @@ def update_my_team_contact(
     db: Session = Depends(get_db),
 ):
     return update_team_member_contact(db=db, student=student, payload=payload)
+
+
+@router.post(
+    "/my-team/members",
+    response_model=TeamResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_write",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def add_my_team_member(
+    payload: TeamMemberInput,
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return add_member_to_existing_team(db, student, payload)
 
 
 @router.get(
