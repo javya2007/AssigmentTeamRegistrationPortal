@@ -55,21 +55,21 @@ const REPORT_CARDS = [
   {
     key: 'team_allocation',
     title: '2. Faculty-wise Team Allocation Report',
-    desc: 'S.No, Faculty Name, 10 Teams, 11 Teams, 12 Teams, Total Teams, and Total Students.',
+    desc: 'S.No, Faculty Name, 2P Teams, 3P Teams, 4P Teams, Total Teams, and Total Students.',
   },
   {
     key: 'two_p_teams',
-    title: '3. 10 Team Report',
+    title: '3. 2P Team Report',
     desc: 'All registered 2-member teams with assigned faculty supervision status.',
   },
   {
     key: 'three_p_teams',
-    title: '4. 11 Team Report',
+    title: '4. 3P Team Report',
     desc: 'All registered 3-member teams with assigned faculty supervision status.',
   },
   {
     key: 'four_p_teams',
-    title: '5. 12 Team Report',
+    title: '5. 4P Team Report',
     desc: 'All registered 4-member teams with assigned faculty supervision status.',
   },
   {
@@ -830,7 +830,7 @@ export default function AdminFacultyPage() {
         return copy
       })
       setNotice(
-        `Saved team counts for ${f.name}: ${updated.two_p_teams} (10), ${updated.three_p_teams} (11), ${updated.four_p_teams} (12) — ${updated.total_teams} teams, ${updated.total_students} students.`
+        `Saved team counts for ${f.name}: ${updated.two_p_teams} (2P), ${updated.three_p_teams} (3P), ${updated.four_p_teams} (4P) — ${updated.total_teams} teams, ${updated.total_students} students.`
       )
     } catch (err) {
       // Roll back optimistic state on backend failure
@@ -1150,7 +1150,7 @@ export default function AdminFacultyPage() {
             })}
           </div>
 
-          {/* Team Distribution Horizontal Progress Bars (10 / 11 / 12 Teams) */}
+          {/* Team Distribution Horizontal Progress Bars (2P / 3P / 4P Teams) */}
           <div className="portal-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold text-[#010D47]">
@@ -1166,9 +1166,9 @@ export default function AdminFacultyPage() {
             </div>
             <div className="space-y-3">
               {[
-                { label: '10 Teams', count: overview.total_two_p_teams, color: 'bg-[#010D47]' },
-                { label: '11 Teams', count: overview.total_three_p_teams, color: 'bg-[#FF6600]' },
-                { label: '12 Teams', count: overview.total_four_p_teams, color: 'bg-emerald-600' },
+                { label: '2P Teams', count: overview.total_two_p_teams, color: 'bg-[#010D47]' },
+                { label: '3P Teams', count: overview.total_three_p_teams, color: 'bg-[#FF6600]' },
+                { label: '4P Teams', count: overview.total_four_p_teams, color: 'bg-emerald-600' },
               ].map((row) => (
                 <div key={row.label} className="flex items-center gap-3 text-xs font-semibold">
                   <span className="w-20 shrink-0 text-[#010D47]">{row.label}</span>
@@ -1313,7 +1313,7 @@ export default function AdminFacultyPage() {
                         </div>
                         <div className="grid grid-cols-5 gap-1.5 text-center rounded-lg bg-white p-2 border border-slate-200 text-xs items-center">
                           <div>
-                            <div className="text-[10px] text-slate-400">10</div>
+                            <div className="text-[10px] text-slate-400">2P</div>
                             <input
                               type="number"
                               min={0}
@@ -1326,7 +1326,7 @@ export default function AdminFacultyPage() {
                             />
                           </div>
                           <div>
-                            <div className="text-[10px] text-slate-400">11</div>
+                            <div className="text-[10px] text-slate-400">3P</div>
                             <input
                               type="number"
                               min={0}
@@ -1339,7 +1339,7 @@ export default function AdminFacultyPage() {
                             />
                           </div>
                           <div>
-                            <div className="text-[10px] text-slate-400">12</div>
+                            <div className="text-[10px] text-slate-400">4P</div>
                             <input
                               type="number"
                               min={0}
@@ -1382,7 +1382,7 @@ export default function AdminFacultyPage() {
                   <div className="rounded-xl border border-[#010D47]/20 bg-[#010D47] p-3 text-white flex items-center justify-between text-xs font-bold">
                     <span>Grand total</span>
                     <span>
-                      10: {grandTotals.twoP} • 11: {grandTotals.threeP} • 12: {grandTotals.fourP} • Teams: {grandTotals.teams} • Students: {grandTotals.students}
+                      2P: {grandTotals.twoP} • 3P: {grandTotals.threeP} • 4P: {grandTotals.fourP} • Teams: {grandTotals.teams} • Students: {grandTotals.students}
                     </span>
                   </div>
                 </div>
@@ -1394,9 +1394,9 @@ export default function AdminFacultyPage() {
                       <tr className="text-left text-xs font-bold uppercase tracking-wider">
                         <th className="px-3 py-2.5">No.</th>
                         <th className="px-3 py-2.5">Faculty name</th>
-                        <th className="px-3 py-2.5 text-center">10</th>
-                        <th className="px-3 py-2.5 text-center">11</th>
-                        <th className="px-3 py-2.5 text-center">12</th>
+                        <th className="px-3 py-2.5 text-center">2P</th>
+                        <th className="px-3 py-2.5 text-center">3P</th>
+                        <th className="px-3 py-2.5 text-center">4P</th>
                         <th className="px-3 py-2.5 text-center">Teams</th>
                         <th className="px-3 py-2.5 text-center">Students</th>
                         <th className="px-3 py-2.5">Status</th>
@@ -1429,7 +1429,7 @@ export default function AdminFacultyPage() {
                                 type="number"
                                 min={0}
                                 max={999}
-                                aria-label={`10 teams for ${f.name}`}
+                                aria-label={`2P teams for ${f.name}`}
                                 value={rowCounts.two_p_teams}
                                 disabled={isSaving}
                                 onChange={(e) => handleCountDraftChange(f, 'two_p_teams', e.target.value)}
@@ -1445,7 +1445,7 @@ export default function AdminFacultyPage() {
                                 type="number"
                                 min={0}
                                 max={999}
-                                aria-label={`11 teams for ${f.name}`}
+                                aria-label={`3P teams for ${f.name}`}
                                 value={rowCounts.three_p_teams}
                                 disabled={isSaving}
                                 onChange={(e) => handleCountDraftChange(f, 'three_p_teams', e.target.value)}
@@ -1461,7 +1461,7 @@ export default function AdminFacultyPage() {
                                 type="number"
                                 min={0}
                                 max={999}
-                                aria-label={`12 teams for ${f.name}`}
+                                aria-label={`4P teams for ${f.name}`}
                                 value={rowCounts.four_p_teams}
                                 disabled={isSaving}
                                 onChange={(e) => handleCountDraftChange(f, 'four_p_teams', e.target.value)}
@@ -1736,16 +1736,16 @@ export default function AdminFacultyPage() {
       {/* SECTION 4: FACULTY-WISE TEAM ALLOCATION + TEAM ASSIGNMENT */}
       {activeTab === 'allocations' && (
         <div className="space-y-6">
-          {/* Exact Required Columns: S.No | Faculty Name | Editable 10/11/12 Teams | Total Teams | Total Students | Actions */}
+          {/* Exact Required Columns: S.No | Faculty Name | Editable 2P/3P/4P Teams | Total Teams | Total Students | Actions */}
           <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
               <thead className="bg-[#010D47] text-white">
                 <tr className="text-left text-xs font-bold uppercase tracking-wider">
                   <th className="px-3 py-3">S.No</th>
                   <th className="px-3 py-3">Faculty Name</th>
-                  <th className="px-3 py-3 text-center">10 Teams</th>
-                  <th className="px-3 py-3 text-center">11 Teams</th>
-                  <th className="px-3 py-3 text-center">12 Teams</th>
+                  <th className="px-3 py-3 text-center">2P Teams</th>
+                  <th className="px-3 py-3 text-center">3P Teams</th>
+                  <th className="px-3 py-3 text-center">4P Teams</th>
                   <th className="px-3 py-3 text-center">Max Capacity</th>
                   <th className="px-3 py-3 text-center">Allocated</th>
                   <th className="px-3 py-3 text-center">Remaining</th>
@@ -1771,7 +1771,7 @@ export default function AdminFacultyPage() {
                           type="number"
                           min={0}
                           max={999}
-                          aria-label={`10 teams for ${f.name}`}
+                          aria-label={`2P teams for ${f.name}`}
                           value={rowCounts.two_p_teams}
                           disabled={isSaving}
                           onChange={(e) => handleCountDraftChange(f, 'two_p_teams', e.target.value)}
@@ -1787,7 +1787,7 @@ export default function AdminFacultyPage() {
                           type="number"
                           min={0}
                           max={999}
-                          aria-label={`11 teams for ${f.name}`}
+                          aria-label={`3P teams for ${f.name}`}
                           value={rowCounts.three_p_teams}
                           disabled={isSaving}
                           onChange={(e) => handleCountDraftChange(f, 'three_p_teams', e.target.value)}
@@ -1803,7 +1803,7 @@ export default function AdminFacultyPage() {
                           type="number"
                           min={0}
                           max={999}
-                          aria-label={`12 teams for ${f.name}`}
+                          aria-label={`4P teams for ${f.name}`}
                           value={rowCounts.four_p_teams}
                           disabled={isSaving}
                           onChange={(e) => handleCountDraftChange(f, 'four_p_teams', e.target.value)}
@@ -1899,10 +1899,10 @@ export default function AdminFacultyPage() {
                   }}
                   className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs sm:text-sm"
                 >
-                  <option value="">All Sizes (10/11/12)</option>
-                  <option value="2">10 Teams</option>
-                  <option value="3">11 Teams</option>
-                  <option value="4">12 Teams</option>
+                  <option value="">All Sizes (2P/3P/4P)</option>
+                  <option value="2">2P Teams</option>
+                  <option value="3">3P Teams</option>
+                  <option value="4">4P Teams</option>
                 </select>
                 <select
                   value={allocFacultyFilter}
@@ -2096,9 +2096,9 @@ export default function AdminFacultyPage() {
                 className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs sm:text-sm"
               >
                 <option value="">All Sizes</option>
-                <option value="2">10 Teams</option>
-                <option value="3">11 Teams</option>
-                <option value="4">12 Teams</option>
+                <option value="2">2P Teams</option>
+                <option value="3">3P Teams</option>
+                <option value="4">4P Teams</option>
               </select>
             </div>
           </div>

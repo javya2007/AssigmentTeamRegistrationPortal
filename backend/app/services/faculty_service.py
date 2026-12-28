@@ -636,8 +636,8 @@ def update_faculty_team_counts(
             action="UPDATE",
             details=(
                 f"Updated team counts for {fac.faculty_code} ({fac.name}): "
-                f"10={fac.two_p_teams_count}, 11={fac.three_p_teams_count}, "
-                f"12={fac.four_p_teams_count}, Teams={total_teams}, Students={total_students}."
+                f"2P={fac.two_p_teams_count}, 3P={fac.three_p_teams_count}, "
+                f"4P={fac.four_p_teams_count}, Teams={total_teams}, Students={total_students}."
             ),
         )
     )
@@ -649,7 +649,7 @@ def update_faculty_team_counts(
 
 
 def reset_all_faculty_team_counts(db: Session, admin: Admin) -> dict:
-    """Clear manual 10/11/12 team count overrides so all faculty counts revert to live allocated teams."""
+    """Clear manual 2P/3P/4P team count overrides so all faculty counts revert to live allocated teams."""
     updated = db.query(Faculty).update(
         {
             Faculty.two_p_teams_count: None,
@@ -664,7 +664,7 @@ def reset_all_faculty_team_counts(db: Session, admin: Admin) -> dict:
             admin_username=admin.username,
             faculty_id=None,
             action="UPDATE",
-            details=f"Reset manual 10/11/12 team counts across {int(updated or 0)} faculty record(s).",
+            details=f"Reset manual 2P/3P/4P team counts across {int(updated or 0)} faculty record(s).",
         )
     )
     db.commit()
