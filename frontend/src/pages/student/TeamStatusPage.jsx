@@ -593,9 +593,12 @@ export default function TeamStatusPage() {
           {(() => {
             const pt = team.project_title || { status: 'NOT_SUBMITTED', history: [] }
             const ptStatus = pt.status || 'NOT_SUBMITTED'
+            const hasFaculty = Boolean(team.allocated_faculty_id)
+            const approvalSt = (team.approval_status || (hasFaculty ? 'PENDING' : 'NOT_SELECTED')).toUpperCase()
+            const isFacultyApproved = hasFaculty && approvalSt === 'APPROVED'
             const canSubmitOrRevise =
               isTeamLeader &&
-              Boolean(team.allocated_faculty_id) &&
+              isFacultyApproved &&
               (ptStatus === 'NOT_SUBMITTED' || ptStatus === 'REJECTED')
             const tone =
               ptStatus === 'APPROVED'
@@ -621,6 +624,44 @@ export default function TeamStatusPage() {
                     {ptStatus.replace(/_/g, ' ')}
                   </span>
                 </div>
+
+                {!hasFaculty || approvalSt === 'NOT_SELECTED' ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2.5 text-xs">
+                    <p className="font-extrabold text-[#010D47]">Faculty Guide Not Selected</p>
+                    <p className="text-slate-600">
+                      Your previous faculty allocation has been cleared by the administrator. Please select an available faculty guide again to continue your project.
+                    </p>
+                    <Link to="/faculty-guide" className="btn-primary inline-flex py-1.5 px-4 text-xs">
+                      Select Faculty Guide
+                    </Link>
+                  </div>
+                ) : approvalSt === 'PENDING' ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-1.5 text-xs text-amber-900">
+                    <p className="font-extrabold">Faculty Approval Pending</p>
+                    <p>
+                      Your team must be approved by your selected faculty guide before you can submit your project title. Please meet your faculty guide and wait for approval.
+                    </p>
+                  </div>
+                ) : approvalSt === 'REJECTED' ? (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-4 space-y-2.5 text-xs text-red-900">
+                    <p className="font-extrabold">Faculty Approval Rejected</p>
+                    <p>
+                      Your selected faculty has rejected your team. Please review the rejection reason and choose another available faculty guide.
+                    </p>
+                    {team.rejection_reason && (
+                      <p>
+                        <strong>Rejection Reason:</strong> {team.rejection_reason}
+                      </p>
+                    )}
+                    <Link to="/faculty-guide" className="btn-primary inline-flex py-1.5 px-4 text-xs">
+                      Choose Another Faculty
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800">
+                    Faculty Approved – Project Title Submission Enabled
+                  </div>
+                )}
 
                 {pt.current_title ? (
                   <div className={`rounded-xl border p-4 space-y-1.5 text-xs ${tone}`}>
@@ -661,16 +702,14 @@ export default function TeamStatusPage() {
                       </div>
                     )}
                   </div>
-                ) : (
+                ) : isFacultyApproved ? (
                   <p className="text-xs text-slate-600">
                     Status: <strong>NOT SUBMITTED</strong>.{' '}
-                    {!team.allocated_faculty_id
-                      ? 'Select a Faculty Guide first before submitting your project title.'
-                      : isTeamLeader
+                    {isTeamLeader
                       ? 'Submit your team project title below for faculty review.'
                       : 'Waiting for your team leader to submit the project title.'}
                   </p>
-                )}
+                ) : null}
 
                 {canSubmitOrRevise && (
                   <form onSubmit={handleSubmitProjectTitle} className="space-y-3 pt-1">

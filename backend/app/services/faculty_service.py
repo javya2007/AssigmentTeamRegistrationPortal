@@ -332,7 +332,10 @@ def get_faculty_details(
                 project_title=__import__(
                     "app.services.project_title_service",
                     fromlist=["build_project_title_summary"],
-                ).build_project_title_summary(getattr(team, "title_submissions", None)),
+                ).build_project_title_summary(
+                    getattr(team, "title_submissions", None),
+                    current_allocation_version=int(getattr(team, "allocation_version", 1) or 1),
+                ),
                 members=[
                     TeamMemberResponse(
                         id=m.id,
@@ -972,6 +975,7 @@ def unallocate_team_from_faculty(
             )
 
         prev_fac_id = alloc.faculty_id
+        _reset_team_allocation_state(db, team, cleared_by=admin.username)
         db.delete(alloc)
         db.add(
             AllocationHistory(
@@ -1477,17 +1481,26 @@ def select_student_faculty_guide(
     now = datetime.now(timezone.utc)
     previous_faculty_id = existing.faculty_id if existing is not None else None
     if existing is not None:
-        existing.faculty_id = fac.id
-        existing.allocated_by = f"student:{student.registration_number}"
-        existing.allocated_at = now
-        alloc = existing
-    else:
-        alloc = FacultyTeamAllocation(
-            faculty_id=fac.id,
-            team_id=locked_team.id,
-            allocated_by=f"student:{student.registration_number}",
+        db.delete(existing)
+        db.flush()
+        locked_team.allocation_version = int(getattr(locked_team, "allocation_version", 1) or 1) + 1
+        active_hist = (
+            db.query(FacultySelectionHistory)
+            .filter(
+                FacultySelectionHistory.team_id == locked_team.id,
+                FacultySelectionHistory.is_active.is_(True),
+            )
+            .all()
         )
-        db.add(alloc)
+        for h in active_hist:
+            h.is_active = False
+
+    alloc = FacultyTeamAllocation(
+        faculty_id=fac.id,
+        team_id=locked_team.id,
+        allocated_by=f"student:{student.registration_number}",
+    )
+    db.add(alloc)
 
     locked_team.approval_status = "PENDING"
     locked_team.approved_by = None
@@ -2269,6 +2282,8 @@ def clear_faculty_assigned_teams(
                     changed_by=faculty_account.username,
                 )
             )
+            if alloc.team is not None:
+                _reset_team_allocation_state(db, alloc.team, cleared_by=faculty_account.username)
             db.delete(alloc)
 
         db.add(
@@ -2366,3 +2381,103 @@ def verify_faculty_team_meeting(
         faculty_meeting_remarks=team.faculty_meeting_remarks,
         faculty_meeting_verified_at=team.faculty_meeting_verified_at,
     )
+
+
+def _reset_team_allocation_state(
+    db: Session,
+    team: Team,
+    *,
+    cleared_by: str,
+) -> None:
+    """Reset a team to NOT_SELECTED while preserving historical selection/title records."""
+    now = datetime.now(timezone.utc)
+    team.approval_status = "NOT_SELECTED"
+    team.approved_by = None
+    team.approved_at = None
+    team.rejected_by = None
+    team.rejected_at = None
+    team.rejection_reason = None
+    team.meeting_confirmed_by_student = False
+    team.meeting_confirmed_at = None
+    team.meeting_confirmed_faculty_id = None
+    team.meeting_confirmed_by_reg = None
+    team.faculty_meeting_status = "AWAITING_VERIFICATION"
+    team.faculty_meeting_remarks = None
+    team.faculty_meeting_date = None
+    team.next_meeting_date = None
+    team.faculty_meeting_verified_by = None
+    team.faculty_meeting_verified_at = None
+    team.allocation_version = int(getattr(team, "allocation_version", 1) or 1) + 1
+
+    hist_rows = (
+        db.query(FacultySelectionHistory)
+        .filter(
+            FacultySelectionHistory.team_id == team.id,
+            FacultySelectionHistory.is_active.is_(True),
+        )
+        .all()
+    )
+    for h in hist_rows:
+        h.is_active = False
+        h.cleared_by = cleared_by
+        h.cleared_at = now
+
+
+def clear_all_faculty_allocations(
+    db: Session,
+    admin: Admin,
+    reason: str | None = None,
+) -> dict:
+    """Transactionally clear all active faculty allocations and reset affected teams to NOT_SELECTED."""
+    allocs = (
+        db.query(FacultyTeamAllocation)
+        .options(joinedload(FacultyTeamAllocation.team))
+        .all()
+    )
+    if not allocs:
+        return {"ok": True, "cleared_count": 0, "message": "No active faculty allocations to clear."}
+
+    cleaned_reason = (reason or "").strip() or "Cleared all faculty allocations by administrator"
+    cleared_numbers: list[str] = []
+    try:
+        for alloc in allocs:
+            prev_fac_id = alloc.faculty_id
+            t = alloc.team
+            t_num = t.team_number if t else f"TEAM-{alloc.team_id}"
+            cleared_numbers.append(t_num)
+            if t is not None:
+                _reset_team_allocation_state(db, t, cleared_by=admin.username)
+            db.add(
+                AllocationHistory(
+                    team_id=alloc.team_id,
+                    team_number=t_num,
+                    previous_faculty_id=prev_fac_id,
+                    new_faculty_id=None,
+                    action="UNALLOCATE",
+                    reason=cleaned_reason,
+                    changed_by=admin.username,
+                )
+            )
+            db.delete(alloc)
+
+        db.add(
+            FacultyAuditLog(
+                admin_id=admin.id,
+                admin_username=admin.username,
+                faculty_id=None,
+                action="UNALLOCATE",
+                details=f"Admin {admin.username} cleared {len(cleared_numbers)} faculty allocations.",
+            )
+        )
+        db.commit()
+        _invalidate_faculty_caches()
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "ok": True,
+        "cleared_count": len(cleared_numbers),
+        "affected_team_numbers": cleared_numbers,
+        "message": f"Cleared {len(cleared_numbers)} active faculty allocation(s). Affected teams must select a faculty guide again.",
+    }

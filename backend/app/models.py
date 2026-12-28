@@ -110,7 +110,7 @@ class Team(Base):
             name="ck_teams_team_size",
         ),
         CheckConstraint(
-            "approval_status IN ('PENDING', 'APPROVED', 'REJECTED')",
+            "approval_status IN ('NOT_SELECTED', 'PENDING', 'APPROVED', 'REJECTED')",
             name="ck_teams_approval_status",
         ),
         Index("ix_teams_group_size", "group_name", "team_size"),
@@ -159,6 +159,9 @@ class Team(Base):
         DateTime(timezone=True), nullable=True
     )
     updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    allocation_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
     meeting_confirmed_by_student: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
@@ -885,6 +888,9 @@ class ProjectTitleSubmission(Base):
         Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    allocation_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
@@ -1039,6 +1045,9 @@ class FacultySelectionHistory(Base):
     team_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    allocation_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
     faculty_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("faculties.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -1057,6 +1066,13 @@ class FacultySelectionHistory(Base):
         Integer, ForeignKey("faculties.id", ondelete="SET NULL"), nullable=True
     )
     decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    cleared_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    cleared_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -1079,6 +1095,9 @@ class ProjectReview(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     team_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    allocation_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
     )
     faculty_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("faculties.id", ondelete="CASCADE"), nullable=False, index=True

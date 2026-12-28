@@ -140,7 +140,10 @@ def serialize_team(team: Team) -> TeamResponse:
             __import__(
                 "app.services.project_title_service",
                 fromlist=["build_project_title_summary"],
-            ).build_project_title_summary(getattr(team, "title_submissions", None))
+            ).build_project_title_summary(
+                getattr(team, "title_submissions", None),
+                current_allocation_version=int(getattr(team, "allocation_version", 1) or 1),
+            )
         ),
         members=[
             TeamMemberResponse(

@@ -41,6 +41,7 @@ from app.services.faculty_report_service import (
 )
 from app.services.faculty_service import (
     assign_team_to_faculty,
+    clear_all_faculty_allocations,
     create_faculty,
     create_faculty_account,
     deactivate_or_delete_faculty,
@@ -255,6 +256,18 @@ def admin_reassign_team(
     if res.get("faculty_name"):
         dispatch_faculty_allocation_emails_background(team_id, res["faculty_name"])
     return res
+
+
+@router.post(
+    "/allocations/clear-all",
+    dependencies=[Depends(rate_limit("admin_faculty_write", 10, 60, key_by="user_or_ip"))],
+)
+def admin_clear_all_allocations(
+    reason: str | None = Query(default=None),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return clear_all_faculty_allocations(db, admin, reason=reason)
 
 
 @router.delete(

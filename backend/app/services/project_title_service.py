@@ -26,12 +26,9 @@ from app.services.email_service import dispatch_project_title_review_emails_back
 
 def build_project_title_summary(
     submissions: list[ProjectTitleSubmission] | None,
+    current_allocation_version: int | None = None,
 ) -> ProjectTitleSummary:
     ordered = sorted(submissions or [], key=lambda s: s.version)
-    if not ordered:
-        return ProjectTitleSummary(status="NOT_SUBMITTED", history=[])
-
-    latest = ordered[-1]
     history = [
         ProjectTitleSubmissionItem(
             id=item.id,
@@ -52,6 +49,20 @@ def build_project_title_summary(
         )
         for item in reversed(ordered)
     ]
+
+    active_ordered = (
+        [
+            s
+            for s in ordered
+            if int(getattr(s, "allocation_version", 1) or 1) == int(current_allocation_version)
+        ]
+        if current_allocation_version is not None
+        else ordered
+    )
+    if not active_ordered:
+        return ProjectTitleSummary(status="NOT_SUBMITTED", history=history)
+
+    latest = active_ordered[-1]
     return ProjectTitleSummary(
         status=latest.status,
         current_title=latest.title,
@@ -87,7 +98,9 @@ def get_student_project_title_summary(db: Session, student: Student) -> ProjectT
         .order_by(ProjectTitleSubmission.version.asc())
         .all()
     )
-    return build_project_title_summary(subs)
+    return build_project_title_summary(
+        subs, current_allocation_version=int(getattr(team, "allocation_version", 1) or 1)
+    )
 
 
 def submit_student_project_title(
@@ -104,6 +117,30 @@ def submit_student_project_title(
             detail="You are not currently registered in a team.",
         )
 
+    alloc = (
+        db.query(FacultyTeamAllocation)
+        .filter(FacultyTeamAllocation.team_id == team.id)
+        .first()
+    )
+    if alloc is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Faculty approval is mandatory. Please select a faculty guide and wait for approval before submitting your project title.",
+        )
+
+    approval_status = (getattr(team, "approval_status", "PENDING") or "PENDING").upper()
+    if approval_status != "APPROVED":
+        if approval_status == "REJECTED":
+            detail = "Your selected faculty rejected your team. Choose another available faculty guide and wait for approval before submitting a project title."
+        elif approval_status == "NOT_SELECTED":
+            detail = "Your team does not have an active faculty allocation. Select a faculty guide and wait for approval before submitting a project title."
+        else:
+            detail = "Your team must be approved by your selected faculty guide before you can submit or update your project title."
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=detail,
+        )
+
     leader_member = next((m for m in team.members if m.is_leader), None)
     is_leader = team.leader_student_id == student.id or (
         leader_member is not None and leader_member.student_id == student.id
@@ -114,26 +151,20 @@ def submit_student_project_title(
             detail="Only the team leader can submit or revise the project title.",
         )
 
-    alloc = (
-        db.query(FacultyTeamAllocation)
-        .filter(FacultyTeamAllocation.team_id == team.id)
-        .first()
-    )
-    if alloc is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Select a faculty guide before submitting your project title.",
-        )
-
-    existing = (
+    current_alloc_version = int(getattr(team, "allocation_version", 1) or 1)
+    all_subs = (
         db.query(ProjectTitleSubmission)
         .options(joinedload(ProjectTitleSubmission.reviewed_by_faculty))
         .filter(ProjectTitleSubmission.team_id == team.id)
         .order_by(ProjectTitleSubmission.version.asc())
         .all()
     )
-    if existing:
-        latest = existing[-1]
+    active_existing = [
+        s for s in all_subs if int(getattr(s, "allocation_version", 1) or 1) == current_alloc_version
+    ]
+    next_version = (all_subs[-1].version + 1) if all_subs else 1
+    if active_existing:
+        latest = active_existing[-1]
         if latest.status in ("PENDING_REVIEW", "RESUBMITTED"):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -144,15 +175,14 @@ def submit_student_project_title(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Your project title has already been approved.",
             )
-        next_version = latest.version + 1
         next_status = "RESUBMITTED"
     else:
-        next_version = 1
         next_status = "PENDING_REVIEW"
 
     sub = ProjectTitleSubmission(
         team_id=team.id,
         version=next_version,
+        allocation_version=current_alloc_version,
         title=payload.title,
         description=payload.description,
         status=next_status,

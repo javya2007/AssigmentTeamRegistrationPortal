@@ -355,6 +355,33 @@ def ensure_faculty_workflow_v2_schema(target_engine=None) -> None:
                 ],
                 checkfirst=True,
             )
+            if "allocation_version" not in team_cols:
+                conn.execute(
+                    text("ALTER TABLE teams ADD COLUMN allocation_version INTEGER NOT NULL DEFAULT 1")
+                )
+            hist_cols = {c["name"] for c in insp.get_columns("faculty_selection_history")}
+            if "is_active" not in hist_cols:
+                conn.execute(
+                    text("ALTER TABLE faculty_selection_history ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT true")
+                )
+            if "cleared_by" not in hist_cols:
+                conn.execute(
+                    text("ALTER TABLE faculty_selection_history ADD COLUMN cleared_by VARCHAR(120)")
+                )
+            if "cleared_at" not in hist_cols:
+                conn.execute(
+                    text("ALTER TABLE faculty_selection_history ADD COLUMN cleared_at TIMESTAMP WITH TIME ZONE")
+                )
+            pts_cols = {c["name"] for c in insp.get_columns("project_title_submissions")}
+            if "allocation_version" not in pts_cols:
+                conn.execute(
+                    text("ALTER TABLE project_title_submissions ADD COLUMN allocation_version INTEGER NOT NULL DEFAULT 1")
+                )
+            pr_cols = {c["name"] for c in insp.get_columns("project_reviews")}
+            if "allocation_version" not in pr_cols:
+                conn.execute(
+                    text("ALTER TABLE project_reviews ADD COLUMN allocation_version INTEGER NOT NULL DEFAULT 1")
+                )
     except Exception:
         logging.getLogger(__name__).exception("ensure_faculty_workflow_v2_schema check failed")
 

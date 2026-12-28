@@ -104,7 +104,7 @@ def test_project_title_submission_rejection_revision_and_approval(monkeypatch):
             team_size=2,
             leader_student_id=s1.id,
             is_locked=True,
-            approval_status="PENDING",
+            approval_status="APPROVED",
         )
         db.add_all([acc1, acc2, team])
         db.flush()
