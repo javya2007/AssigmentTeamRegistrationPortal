@@ -261,6 +261,7 @@ class Settings(BaseSettings):
             raw_items.extend([
                 "https://rgmcseassignment.up.railway.app",
                 "https://assignment-team-registration-portal.up.railway.app",
+                "https://assignment-link-faculty-portal.up.railway.app",
             ])
             public_domain = (os.getenv("RAILWAY_PUBLIC_DOMAIN") or "").strip()
             if public_domain:
