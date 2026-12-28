@@ -382,6 +382,40 @@ def ensure_faculty_workflow_v2_schema(target_engine=None) -> None:
                 conn.execute(
                     text("ALTER TABLE project_reviews ADD COLUMN allocation_version INTEGER NOT NULL DEFAULT 1")
                 )
+            from app.models import WeeklyActivityAttachment
+
+            act_cols = {c["name"] for c in insp.get_columns("weekly_activities")}
+            for cname, ctype in [
+                ("requirements", "TEXT"),
+                ("reference_links", "TEXT"),
+                ("instructions", "TEXT"),
+                ("is_locked", "BOOLEAN NOT NULL DEFAULT false"),
+                ("review_status", "VARCHAR(30)"),
+                ("faculty_remarks", "TEXT"),
+                ("reviewed_by_faculty_id", "INTEGER"),
+                ("reviewed_at", "TIMESTAMP WITH TIME ZONE"),
+            ]:
+                if cname not in act_cols:
+                    conn.execute(text(f"ALTER TABLE weekly_activities ADD COLUMN {cname} {ctype}"))
+
+            prog_cols = {c["name"] for c in insp.get_columns("weekly_progress")}
+            for cname, ctype in [
+                ("work_completed", "TEXT"),
+                ("challenges_faced", "TEXT"),
+                ("github_url", "VARCHAR(500)"),
+                ("deployment_url", "VARCHAR(500)"),
+                ("faculty_remarks", "TEXT"),
+                ("reviewed_by_faculty_id", "INTEGER"),
+                ("reviewed_at", "TIMESTAMP WITH TIME ZONE"),
+            ]:
+                if cname not in prog_cols:
+                    conn.execute(text(f"ALTER TABLE weekly_progress ADD COLUMN {cname} {ctype}"))
+
+            Base.metadata.create_all(
+                bind=conn,
+                tables=[WeeklyActivityAttachment.__table__],
+                checkfirst=True,
+            )
     except Exception:
         logging.getLogger(__name__).exception("ensure_faculty_workflow_v2_schema check failed")
 

@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_faculty, get_current_faculty_ready
-from app.models import FacultyAccount
+from app.models import FacultyAccount, WeeklyActivity, WeeklyActivityAttachment
 from app.rate_limit import rate_limit
 from app.routers.auth import (
     faculty_change_password as auth_faculty_change_password,
@@ -35,6 +35,7 @@ from app.schemas import (
     TeamReviewsSummaryResponse,
     WeeklyActivityCreateRequest,
     WeeklyActivityItem,
+    WeeklyActivityReviewRequest,
     WeeklyActivityUpdateRequest,
 )
 from app.services.faculty_service import (
@@ -52,8 +53,11 @@ from app.services.project_review_service import (
 )
 from app.services.project_title_service import review_faculty_project_title
 from app.services.weekly_activity_service import (
+    create_faculty_weekly_activities_bulk,
     create_faculty_weekly_activity,
+    delete_faculty_weekly_activity,
     list_faculty_weekly_activities,
+    review_faculty_weekly_activity,
     update_faculty_weekly_activity,
 )
 from app.services.faculty_visit_service import (
@@ -387,6 +391,104 @@ def edit_weekly_activity(
     db: Session = Depends(get_db),
 ):
     return update_faculty_weekly_activity(db, faculty_account, activity_id, payload)
+
+
+@router.post(
+    "/weekly-activities/bulk",
+    response_model=list[WeeklyActivityItem],
+    status_code=201,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_approval_write",
+                60,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def create_weekly_activities_bulk(
+    payload: WeeklyActivityCreateRequest,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return create_faculty_weekly_activities_bulk(db, faculty_account, payload)
+
+
+@router.delete(
+    "/weekly-activities/{activity_id}",
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_approval_write",
+                60,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def remove_weekly_activity(
+    activity_id: int,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return delete_faculty_weekly_activity(db, faculty_account, activity_id)
+
+
+@router.post(
+    "/weekly-activities/{activity_id}/review",
+    response_model=WeeklyActivityItem,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_approval_write",
+                60,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def review_weekly_activity(
+    activity_id: int,
+    payload: WeeklyActivityReviewRequest,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    return review_faculty_weekly_activity(db, faculty_account, activity_id, payload)
+
+
+@router.get(
+    "/weekly-activities/attachments/{attachment_id}",
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def download_faculty_activity_attachment(
+    attachment_id: int,
+    faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
+    db: Session = Depends(get_db),
+):
+    att = db.query(WeeklyActivityAttachment).filter(WeeklyActivityAttachment.id == attachment_id).first()
+    if att is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found.")
+    act = db.query(WeeklyActivity).filter(WeeklyActivity.id == att.activity_id).first()
+    if act is None or faculty_account.faculty_id is None or act.faculty_id != faculty_account.faculty_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied.")
+    return Response(
+        content=att.file_data,
+        media_type=att.content_type,
+        headers={"Content-Disposition": f'inline; filename="{att.file_name}"', "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get(

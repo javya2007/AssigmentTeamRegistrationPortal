@@ -37,6 +37,16 @@ export default function AdminDashboardPage() {
     meeting_status: '',
     project_status: '',
   })
+  const [weeklyMonitoring, setWeeklyMonitoring] = useState(null)
+  const [weeklyFilters, setWeeklyFilters] = useState({
+    academic_year: '',
+    faculty_name: '',
+    team_number: '',
+    section: '',
+    week_number: '',
+    activity_status: '',
+  })
+  const [selectedActivityDetail, setSelectedActivityDetail] = useState(null)
   const [facultyOverview, setFacultyOverview] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -58,13 +68,15 @@ export default function AdminDashboardPage() {
       api.getAdminStats(),
       api.getAdminMonitoringOverview().catch(() => null),
       api.getAdminFacultyMonitoringAnalytics(analyticsFilters).catch(() => null),
+      api.getAdminWeeklyActivityMonitoring(weeklyFilters).catch(() => null),
       api.getFacultyOverview().catch(() => null),
       api.getAdminServerStatus().catch(() => null),
     ])
-      .then(([stData, monData, faData, facData, srvData]) => {
+      .then(([stData, monData, faData, wmData, facData, srvData]) => {
         setStats(stData)
         if (monData) setMonitoring(monData)
         if (faData) setFacultyAnalytics(faData)
+        if (wmData) setWeeklyMonitoring(wmData)
         setFacultyOverview(facData)
         if (srvData) setServerStatus(srvData)
       })
@@ -74,7 +86,7 @@ export default function AdminDashboardPage() {
       .finally(() => {
         if (!silent) setLoading(false)
       })
-  }, [analyticsFilters])
+  }, [analyticsFilters, weeklyFilters])
 
   const refreshServerStatus = async () => {
     const srvData = await api.getAdminServerStatus().catch(() => null)
@@ -966,6 +978,179 @@ export default function AdminDashboardPage() {
                   <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                     <div className="h-full bg-[#010D47]" style={{ width: `${b.percentage}%` }} />
                   </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Weekly Activity Monitoring (Admin Read-Only) */}
+      {weeklyMonitoring && (
+        <div className="portal-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-extrabold text-[#010D47]">
+                Weekly Activity Monitoring
+              </h2>
+              <p className="text-xs text-slate-500">
+                Read-only monitoring of weekly activities, submissions, and completion rates across all teams.
+              </p>
+            </div>
+            <span className="rounded-full bg-[#010D47] px-3 py-1 text-xs font-bold text-[#00FFFF]">
+              Completion: {weeklyMonitoring.completion_percentage}%
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
+            {[
+              { label: 'Total Assigned', val: weeklyMonitoring.total_activities_assigned },
+              { label: 'Total Submissions', val: weeklyMonitoring.total_submissions },
+              { label: 'Completed', val: weeklyMonitoring.completed_activities },
+              { label: 'Pending', val: weeklyMonitoring.pending_activities },
+              { label: 'Overdue', val: weeklyMonitoring.overdue_activities },
+              { label: 'Revision Required', val: weeklyMonitoring.revision_required_activities },
+            ].map((c) => (
+              <div key={c.label} className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-3 text-center">
+                <p className="text-[10px] font-bold uppercase text-slate-500">{c.label}</p>
+                <p className="mt-1 text-xl font-black text-[#010D47]">{c.val}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-6">
+            <select
+              value={weeklyFilters.academic_year}
+              onChange={(e) => setWeeklyFilters((f) => ({ ...f, academic_year: e.target.value }))}
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold"
+            >
+              <option value="">All Years</option>
+              <option value="Second Year">2nd Year</option>
+              <option value="Third Year">3rd Year</option>
+            </select>
+            <input
+              type="text"
+              value={weeklyFilters.faculty_name}
+              onChange={(e) => setWeeklyFilters((f) => ({ ...f, faculty_name: e.target.value }))}
+              placeholder="Faculty name..."
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
+            />
+            <input
+              type="text"
+              value={weeklyFilters.team_number}
+              onChange={(e) => setWeeklyFilters((f) => ({ ...f, team_number: e.target.value }))}
+              placeholder="Team number..."
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
+            />
+            <select
+              value={weeklyFilters.section}
+              onChange={(e) => setWeeklyFilters((f) => ({ ...f, section: e.target.value }))}
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold"
+            >
+              <option value="">All Sections</option>
+              {ALL_SECTIONS.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+            <input
+              type="number"
+              min="1"
+              max="52"
+              value={weeklyFilters.week_number}
+              onChange={(e) => setWeeklyFilters((f) => ({ ...f, week_number: e.target.value }))}
+              placeholder="Week #"
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
+            />
+            <select
+              value={weeklyFilters.activity_status}
+              onChange={(e) => setWeeklyFilters((f) => ({ ...f, activity_status: e.target.value }))}
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold"
+            >
+              <option value="">All Statuses</option>
+              <option value="NOT_STARTED">Not Started</option>
+              <option value="IN_PROGRESS">In Progress</option>
+              <option value="SUBMITTED">Submitted</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="REVISION_REQUIRED">Revision Required</option>
+            </select>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-slate-200">
+            <table className="min-w-full divide-y divide-slate-200 text-xs">
+              <thead className="bg-slate-50 text-left font-bold text-slate-600">
+                <tr>
+                  <th className="px-3 py-2">Team</th>
+                  <th className="px-3 py-2">Year</th>
+                  <th className="px-3 py-2">Faculty</th>
+                  <th className="px-3 py-2">Week</th>
+                  <th className="px-3 py-2">Title</th>
+                  <th className="px-3 py-2">Due Date</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {(weeklyMonitoring.activities || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-3 py-6 text-center text-slate-500">
+                      No weekly activities match your filters.
+                    </td>
+                  </tr>
+                ) : (
+                  weeklyMonitoring.activities.map((a) => (
+                    <tr key={a.id}>
+                      <td className="px-3 py-2 font-bold text-[#010D47]">{a.team_number}</td>
+                      <td className="px-3 py-2">{a.academic_year}</td>
+                      <td className="px-3 py-2">{a.faculty_name || '—'}</td>
+                      <td className="px-3 py-2">W{a.week_number}</td>
+                      <td className="px-3 py-2 font-semibold">{a.title}</td>
+                      <td className="px-3 py-2">{a.due_date}</td>
+                      <td className="px-3 py-2 font-bold">{a.current_status.replace(/_/g, ' ')}</td>
+                      <td className="px-3 py-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedActivityDetail(a)}
+                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {selectedActivityDetail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#010D47]/60 p-4">
+          <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+              <h3 className="text-sm font-extrabold text-[#010D47]">
+                {selectedActivityDetail.team_number} — Week {selectedActivityDetail.week_number}: {selectedActivityDetail.title}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSelectedActivityDetail(null)}
+                className="rounded-lg border border-slate-300 px-2.5 py-1 font-bold"
+              >
+                Close
+              </button>
+            </div>
+            <p><strong>Description:</strong> {selectedActivityDetail.description}</p>
+            <p><strong>Expected Deliverables:</strong> {selectedActivityDetail.expected_work}</p>
+            {selectedActivityDetail.faculty_remarks && (
+              <p><strong>Faculty Remarks:</strong> {selectedActivityDetail.faculty_remarks}</p>
+            )}
+            <div className="space-y-1.5">
+              <p className="font-bold text-[#010D47]">Submission &amp; Review History ({selectedActivityDetail.progress_history?.length || 0})</p>
+              {(selectedActivityDetail.progress_history || []).map((h) => (
+                <div key={h.id} className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <p className="font-bold">{h.status} • {h.submitted_by} ({new Date(h.submitted_at).toLocaleString()})</p>
+                  {h.work_summary && <p>{h.work_summary}</p>}
+                  {h.faculty_remarks && <p className="text-amber-800">Remarks: {h.faculty_remarks}</p>}
                 </div>
               ))}
             </div>

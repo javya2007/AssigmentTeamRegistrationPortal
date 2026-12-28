@@ -1,11 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_student
-from app.models import FacultyVisit, Student, TeamMember
+from app.models import FacultyVisit, Student, TeamMember, WeeklyActivityAttachment
 from app.rate_limit import rate_limit
 from app.schemas import (
     FacultyVisitItem,
@@ -25,6 +25,7 @@ from app.services.project_title_service import (
 )
 from app.services.weekly_activity_service import (
     list_student_weekly_activities,
+    submit_student_weekly_activity_multipart,
     update_student_weekly_progress,
 )
 from app.services.faculty_visit_service import get_student_team_visits
@@ -254,6 +255,79 @@ def update_my_weekly_progress(
 ):
     return update_student_weekly_progress(
         db=db, student=student, activity_id=activity_id, payload=payload
+    )
+
+
+@router.post(
+    "/my-team/weekly-activities/{activity_id}/submit",
+    response_model=WeeklyActivityItem,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_write",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+async def submit_my_weekly_activity(
+    activity_id: int,
+    progress_description: str = Form(...),
+    work_completed: str = Form(...),
+    challenges_faced: str | None = Form(default=None),
+    github_url: str | None = Form(default=None),
+    deployment_url: str | None = Form(default=None),
+    document: UploadFile | None = File(default=None),
+    screenshot: UploadFile | None = File(default=None),
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return await submit_student_weekly_activity_multipart(
+        db=db,
+        student=student,
+        activity_id=activity_id,
+        progress_description=progress_description,
+        work_completed=work_completed,
+        challenges_faced=challenges_faced,
+        github_url=github_url,
+        deployment_url=deployment_url,
+        document_file=document,
+        screenshot_file=screenshot,
+    )
+
+
+@router.get(
+    "/my-team/weekly-activities/attachments/{attachment_id}",
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def download_my_weekly_attachment(
+    attachment_id: int,
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    team = get_student_team(db, student.id)
+    if team is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team not found.")
+    att = db.query(WeeklyActivityAttachment).filter(WeeklyActivityAttachment.id == attachment_id).first()
+    if att is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found.")
+    if att.team_id != team.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied.")
+    return Response(
+        content=att.file_data,
+        media_type=att.content_type,
+        headers={"Content-Disposition": f'inline; filename="{att.file_name}"', "X-Content-Type-Options": "nosniff"},
     )
 
 

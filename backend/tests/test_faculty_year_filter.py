@@ -94,7 +94,7 @@ def test_faculty_second_and_third_year_filters():
             group_name="Group A",
             team_size=2,
             leader_student_id=s3.id,
-            approval_status="PENDING",
+            approval_status="APPROVED",
             is_locked=True,
         )
         db.add_all([t2, t3])

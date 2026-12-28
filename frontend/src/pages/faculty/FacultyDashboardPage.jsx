@@ -238,13 +238,22 @@ export default function FacultyDashboardPage() {
   const [editingActivityId, setEditingActivityId] = useState(null)
   const [weeklyForm, setWeeklyForm] = useState({
     team_id: '',
+    team_ids: [],
+    multi_assign: false,
     week_number: '1',
     title: '',
     description: '',
     expected_work: '',
+    requirements: '',
+    reference_links: '',
+    instructions: '',
     start_date: '',
     due_date: '',
   })
+  const [weeklySubTab, setWeeklySubTab] = useState('manage')
+  const [weeklyReviewRemarks, setWeeklyReviewRemarks] = useState({})
+  const [reviewingActivityId, setReviewingActivityId] = useState(null)
+  const [deleteActivityTarget, setDeleteActivityTarget] = useState(null)
   const [savingWeekly, setSavingWeekly] = useState(false)
   const [visitsData, setVisitsData] = useState(null)
   const [meetingFilter, setMeetingFilter] = useState('ALL')
@@ -531,10 +540,27 @@ export default function FacultyDashboardPage() {
           title: weeklyForm.title.trim(),
           description: weeklyForm.description.trim(),
           expected_work: weeklyForm.expected_work.trim(),
+          requirements: weeklyForm.requirements?.trim() || null,
+          reference_links: weeklyForm.reference_links?.trim() || null,
+          instructions: weeklyForm.instructions?.trim() || null,
           start_date: weeklyForm.start_date,
           due_date: weeklyForm.due_date,
         })
         setNotice('Weekly activity updated successfully.')
+      } else if (weeklyForm.multi_assign && weeklyForm.team_ids.length > 0) {
+        await api.createFacultyWeeklyActivitiesBulk({
+          team_ids: weeklyForm.team_ids.map(Number),
+          week_number: Number(weeklyForm.week_number),
+          title: weeklyForm.title.trim(),
+          description: weeklyForm.description.trim(),
+          expected_work: weeklyForm.expected_work.trim(),
+          requirements: weeklyForm.requirements?.trim() || null,
+          reference_links: weeklyForm.reference_links?.trim() || null,
+          instructions: weeklyForm.instructions?.trim() || null,
+          start_date: weeklyForm.start_date,
+          due_date: weeklyForm.due_date,
+        })
+        setNotice(`Assigned weekly activity to ${weeklyForm.team_ids.length} team(s).`)
       } else {
         await api.createFacultyWeeklyActivity({
           team_id: Number(weeklyForm.team_id),
@@ -542,6 +568,9 @@ export default function FacultyDashboardPage() {
           title: weeklyForm.title.trim(),
           description: weeklyForm.description.trim(),
           expected_work: weeklyForm.expected_work.trim(),
+          requirements: weeklyForm.requirements?.trim() || null,
+          reference_links: weeklyForm.reference_links?.trim() || null,
+          instructions: weeklyForm.instructions?.trim() || null,
           start_date: weeklyForm.start_date,
           due_date: weeklyForm.due_date,
         })
@@ -1133,57 +1162,113 @@ export default function FacultyDashboardPage() {
         )
       })()}
 
-      {/* Weekly Activities Section */}
+      {/* Weekly Activities Management & Reviews Section */}
       {activeSection === 'weekly' && (() => {
         const allActs = weeklyData?.activities || []
         const visibleActs = academicYearFilter
           ? allActs.filter((a) => (a.academic_year || 'Unclassified') === academicYearFilter)
           : allActs
+        const approvedTeams = teams.filter((t) => (t.approval_status || '').toUpperCase() === 'APPROVED')
+        const submittedActs = visibleActs.filter((a) =>
+          ['SUBMITTED', 'UNDER_REVIEW', 'REVISION_REQUIRED', 'COMPLETED'].includes(a.current_status)
+        )
         const wCompleted = visibleActs.filter((a) => a.current_status === 'COMPLETED').length
         const wInProgress = visibleActs.filter((a) => a.current_status === 'IN_PROGRESS').length
         const wNotStarted = visibleActs.filter((a) => a.current_status === 'NOT_STARTED').length
         const wOverdue = visibleActs.filter((a) => a.is_overdue).length
+
+        const handleDeleteWeeklyActivity = async () => {
+          if (!deleteActivityTarget) return
+          try {
+            const res = await api.deleteFacultyWeeklyActivity(deleteActivityTarget.id)
+            setNotice(res.message)
+            setDeleteActivityTarget(null)
+            await loadDashboard()
+          } catch (err) {
+            setError(err.message || 'Unable to delete weekly activity.')
+            setDeleteActivityTarget(null)
+          }
+        }
+
+        const handleReviewWeekly = async (act, decision) => {
+          const remarks = (weeklyReviewRemarks[act.id] || '').trim()
+          if (decision === 'REQUEST_REVISION' && remarks.length < 3) {
+            setError('Please enter faculty remarks explaining what needs improvement before requesting revision.')
+            return
+          }
+          setReviewingActivityId(act.id)
+          setError('')
+          setNotice('')
+          try {
+            await api.reviewFacultyWeeklyActivity(act.id, {
+              decision,
+              faculty_remarks: remarks || null,
+              lock_submission: decision === 'COMPLETE' || decision === 'APPROVE',
+            })
+            setNotice(`Weekly activity Week ${act.week_number} (${act.team_number}) updated (${decision}).`)
+            await loadDashboard()
+          } catch (err) {
+            setError(err.message || 'Unable to submit activity review.')
+          } finally {
+            setReviewingActivityId(null)
+          }
+        }
 
         return (
           <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base sm:text-lg font-extrabold text-[#010D47]">
-                  Weekly Activities &amp; Progress
+                  {weeklySubTab === 'reviews' ? 'Weekly Activity Reviews' : 'Weekly Activity Management'}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Assign weekly milestones to your teams and track Second Year &amp; Third Year completion.
+                  Assign weekly milestones to approved teams, review submissions, and track Second Year &amp; Third Year completion.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={academicYearFilter}
-                  onChange={(e) => setAcademicYearFilter(e.target.value)}
-                  className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#010D47]"
-                >
-                  <option value="">All Years</option>
-                  <option value="Second Year">Second Year (25CSE)</option>
-                  <option value="Third Year">Third Year (24CSE)</option>
-                </select>
                 <button
                   type="button"
-                  disabled={teams.length === 0}
+                  onClick={() => setWeeklySubTab('manage')}
+                  className={`rounded-xl px-3 py-2 text-xs font-bold cursor-pointer ${
+                    weeklySubTab === 'manage' ? 'bg-[#010D47] text-white' : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  Manage Activities ({visibleActs.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWeeklySubTab('reviews')}
+                  className={`rounded-xl px-3 py-2 text-xs font-bold cursor-pointer ${
+                    weeklySubTab === 'reviews' ? 'bg-[#010D47] text-white' : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  Weekly Activity Reviews ({submittedActs.length})
+                </button>
+                <button
+                  type="button"
+                  disabled={approvedTeams.length === 0}
                   onClick={() => {
+                    setWeeklySubTab('manage')
                     setEditingActivityId(null)
                     setWeeklyForm({
-                      team_id: teams[0] ? String(teams[0].team_id) : '',
+                      team_id: approvedTeams[0] ? String(approvedTeams[0].team_id) : '',
+                      team_ids: [],
+                      multi_assign: false,
                       week_number: '1',
                       title: '',
                       description: '',
                       expected_work: '',
+                      requirements: '',
+                      reference_links: '',
+                      instructions: '',
                       start_date: new Date().toISOString().slice(0, 10),
                       due_date: new Date().toISOString().slice(0, 10),
                     })
                     setWeeklyFormOpen((v) => !v)
                   }}
-                  className="btn-primary py-2 px-4 text-xs"
+                  className="btn-primary py-2 px-4 text-xs disabled:opacity-50"
                 >
-                  {weeklyFormOpen ? 'Close Form' : 'Create Weekly Activity'}
+                  {weeklyFormOpen ? 'Close Form' : 'Create Activity'}
                 </button>
               </div>
             </div>
@@ -1206,118 +1291,280 @@ export default function FacultyDashboardPage() {
             {weeklyFormOpen && (
               <form
                 onSubmit={handleSaveWeeklyActivity}
-                className="rounded-2xl border border-slate-200 bg-slate-50 p-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3"
               >
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Assigned Team *
+                {!editingActivityId && (
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-[#010D47] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={weeklyForm.multi_assign}
+                      onChange={(e) => setWeeklyForm((f) => ({ ...f, multi_assign: e.target.checked }))}
+                    />
+                    Assign the same activity to multiple approved teams
                   </label>
-                  <select
-                    required
-                    disabled={Boolean(editingActivityId)}
-                    value={weeklyForm.team_id}
-                    onChange={(e) => setWeeklyForm((f) => ({ ...f, team_id: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs disabled:bg-slate-100"
-                  >
-                    {teams.map((t) => (
-                      <option key={t.team_id} value={String(t.team_id)}>
-                        {t.team_number} ({t.academic_year || 'Unclassified'})
-                      </option>
-                    ))}
-                  </select>
+                )}
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {weeklyForm.multi_assign && !editingActivityId ? (
+                    <div className="sm:col-span-2 lg:col-span-4">
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Select Approved Teams *
+                      </label>
+                      <div className="flex flex-wrap gap-2 rounded-xl border border-slate-300 bg-white p-2.5">
+                        {approvedTeams.map((t) => {
+                          const checked = weeklyForm.team_ids.includes(t.team_id)
+                          return (
+                            <label key={t.team_id} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1 text-xs font-semibold cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setWeeklyForm((f) => ({
+                                    ...f,
+                                    team_ids: e.target.checked
+                                      ? [...f.team_ids, t.team_id]
+                                      : f.team_ids.filter((id) => id !== t.team_id),
+                                  }))
+                                }
+                              />
+                              {t.team_number} ({t.academic_year})
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Select Team Number (Approved) *
+                      </label>
+                      <select
+                        required
+                        disabled={Boolean(editingActivityId)}
+                        value={weeklyForm.team_id}
+                        onChange={(e) => setWeeklyForm((f) => ({ ...f, team_id: e.target.value }))}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs disabled:bg-slate-100"
+                      >
+                        {approvedTeams.map((t) => (
+                          <option key={t.team_id} value={String(t.team_id)}>
+                            {t.team_number} ({t.academic_year || 'Unclassified'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                      Week Number (1–52) *
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="52"
+                      required
+                      value={weeklyForm.week_number}
+                      onChange={(e) => setWeeklyForm((f) => ({ ...f, week_number: e.target.value }))}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                      Start Date *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={weeklyForm.start_date}
+                      onChange={(e) => setWeeklyForm((f) => ({ ...f, start_date: e.target.value }))}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                      Due Date *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={weeklyForm.due_date}
+                      onChange={(e) => setWeeklyForm((f) => ({ ...f, due_date: e.target.value }))}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                      Activity Title *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={weeklyForm.title}
+                      onChange={(e) => setWeeklyForm((f) => ({ ...f, title: e.target.value }))}
+                      placeholder="e.g., Literature Survey & Architecture"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                      Expected Deliverables *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={weeklyForm.expected_work}
+                      onChange={(e) => setWeeklyForm((f) => ({ ...f, expected_work: e.target.value }))}
+                      placeholder="e.g., Summary PDF + ER Diagram"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                      Activity Description *
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={weeklyForm.description}
+                      onChange={(e) => setWeeklyForm((f) => ({ ...f, description: e.target.value }))}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                      Activity Requirements
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={weeklyForm.requirements}
+                      onChange={(e) => setWeeklyForm((f) => ({ ...f, requirements: e.target.value }))}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                      Instructions for Students
+                    </label>
+                    <input
+                      type="text"
+                      value={weeklyForm.instructions}
+                      onChange={(e) => setWeeklyForm((f) => ({ ...f, instructions: e.target.value }))}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                      Reference Links (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={weeklyForm.reference_links}
+                      onChange={(e) => setWeeklyForm((f) => ({ ...f, reference_links: e.target.value }))}
+                      placeholder="https://..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Week Number (1–52) *
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="52"
-                    required
-                    value={weeklyForm.week_number}
-                    onChange={(e) => setWeeklyForm((f) => ({ ...f, week_number: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Start Date *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={weeklyForm.start_date}
-                    onChange={(e) => setWeeklyForm((f) => ({ ...f, start_date: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Due Date *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={weeklyForm.due_date}
-                    onChange={(e) => setWeeklyForm((f) => ({ ...f, due_date: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Activity Title *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={weeklyForm.title}
-                    onChange={(e) => setWeeklyForm((f) => ({ ...f, title: e.target.value }))}
-                    placeholder="e.g., Literature Survey & Architecture"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Expected Work *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={weeklyForm.expected_work}
-                    onChange={(e) => setWeeklyForm((f) => ({ ...f, expected_work: e.target.value }))}
-                    placeholder="e.g., Submit 10 IEEE paper summaries and system diagram"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                  />
-                </div>
-                <div className="sm:col-span-2 lg:col-span-3">
-                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Description *
-                  </label>
-                  <textarea
-                    rows={2}
-                    required
-                    value={weeklyForm.description}
-                    onChange={(e) => setWeeklyForm((f) => ({ ...f, description: e.target.value }))}
-                    placeholder="Detailed instructions for the team..."
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                  />
-                </div>
-                <div className="flex items-end">
+                <div className="flex justify-end">
                   <button
                     type="submit"
                     disabled={savingWeekly}
-                    className="w-full btn-primary py-2 text-xs"
+                    className="btn-primary py-2 px-5 text-xs"
                   >
-                    {savingWeekly ? 'Saving...' : editingActivityId ? 'Update Activity' : 'Save Activity'}
+                    {savingWeekly ? 'Saving...' : editingActivityId ? 'Update Activity' : 'Create Activity'}
                   </button>
                 </div>
               </form>
             )}
 
-            {visibleActs.length === 0 ? (
+            {weeklySubTab === 'reviews' ? (
+              submittedActs.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-sm text-slate-500">
+                  No student weekly activity submissions yet.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {submittedActs.map((act) => {
+                    const busy = reviewingActivityId === act.id
+                    return (
+                      <div key={act.id} className="rounded-2xl border border-slate-200 bg-[#F5F7FC]/70 p-4 space-y-2.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-lg bg-[#010D47] px-2.5 py-0.5 font-mono font-bold text-[#00FFFF]">
+                              {act.team_number}
+                            </span>
+                            <span className="rounded-full bg-orange-100 px-2.5 py-0.5 font-bold text-orange-800">
+                              Week {act.week_number}
+                            </span>
+                            <span className="font-extrabold text-[#010D47]">{act.title}</span>
+                          </div>
+                          <span className="rounded-full bg-white border border-slate-200 px-2.5 py-0.5 font-bold text-[#010D47]">
+                            {act.current_status.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        {act.work_summary && <p><strong>Progress:</strong> {act.work_summary}</p>}
+                        {act.work_completed && <p><strong>Work Completed:</strong> {act.work_completed}</p>}
+                        <div className="flex flex-wrap gap-3">
+                          {act.github_url && (
+                            <a href={act.github_url} target="_blank" rel="noreferrer" className="font-bold text-blue-700 underline">
+                              GitHub URL
+                            </a>
+                          )}
+                          {act.deployment_url && (
+                            <a href={act.deployment_url} target="_blank" rel="noreferrer" className="font-bold text-blue-700 underline">
+                              Deployment URL
+                            </a>
+                          )}
+                          {act.attachments?.map((att) => (
+                            <span key={att.id} className="rounded-lg bg-white border border-slate-200 px-2 py-0.5 font-semibold">
+                              {att.attachment_kind}: {att.file_name}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 items-center pt-1">
+                          <input
+                            type="text"
+                            value={weeklyReviewRemarks[act.id] ?? act.faculty_remarks ?? ''}
+                            onChange={(e) =>
+                              setWeeklyReviewRemarks((prev) => ({ ...prev, [act.id]: e.target.value }))
+                            }
+                            placeholder="Review remarks (required for revision)..."
+                            className="sm:col-span-2 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          />
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleReviewWeekly(act, 'APPROVE')}
+                              className="rounded-xl bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleReviewWeekly(act, 'REQUEST_REVISION')}
+                              className="rounded-xl bg-red-600 px-3 py-1.5 font-bold text-white hover:bg-red-700 cursor-pointer"
+                            >
+                              Request Revision
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleReviewWeekly(act, 'COMPLETE')}
+                              className="rounded-xl bg-[#010D47] px-3 py-1.5 font-bold text-white cursor-pointer"
+                            >
+                              Mark Completed
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )
+            ) : visibleActs.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-sm text-slate-500">
-                No weekly activities found. Click <strong>Create Weekly Activity</strong> to assign one.
+                No weekly activities found. Click <strong>Create Activity</strong> to assign one.
               </div>
             ) : (
               <div className="space-y-3">
@@ -1343,6 +1590,10 @@ export default function FacultyDashboardPage() {
                               ? 'bg-emerald-100 text-emerald-800'
                               : act.current_status === 'IN_PROGRESS'
                               ? 'bg-blue-100 text-blue-800'
+                              : act.current_status === 'SUBMITTED'
+                              ? 'bg-orange-100 text-orange-800'
+                              : act.current_status === 'REVISION_REQUIRED'
+                              ? 'bg-red-100 text-red-800'
                               : 'bg-amber-100 text-amber-800'
                           }`}
                         >
@@ -1354,30 +1605,51 @@ export default function FacultyDashboardPage() {
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingActivityId(act.id)
-                          setWeeklyForm({
-                            team_id: String(act.team_id),
-                            week_number: String(act.week_number),
-                            title: act.title,
-                            description: act.description,
-                            expected_work: act.expected_work,
-                            start_date: act.start_date,
-                            due_date: act.due_date,
-                          })
-                          setWeeklyFormOpen(true)
-                        }}
-                        className="rounded-xl border border-slate-300 bg-white px-3 py-1 font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
-                      >
-                        Edit
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setWeeklySubTab('reviews')}
+                          className="rounded-xl border border-slate-300 bg-white px-3 py-1 font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
+                        >
+                          View Submissions
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingActivityId(act.id)
+                            setWeeklyForm({
+                              team_id: String(act.team_id),
+                              team_ids: [],
+                              multi_assign: false,
+                              week_number: String(act.week_number),
+                              title: act.title,
+                              description: act.description,
+                              expected_work: act.expected_work,
+                              requirements: act.requirements || '',
+                              reference_links: act.reference_links || '',
+                              instructions: act.instructions || '',
+                              start_date: act.start_date,
+                              due_date: act.due_date,
+                            })
+                            setWeeklyFormOpen(true)
+                          }}
+                          className="rounded-xl border border-slate-300 bg-white px-3 py-1 font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
+                        >
+                          Update Activity
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteActivityTarget(act)}
+                          className="rounded-xl border border-red-200 bg-red-50 px-3 py-1 font-bold text-red-700 hover:bg-red-100 cursor-pointer"
+                        >
+                          Delete Activity
+                        </button>
+                      </div>
                     </div>
                     <p className="text-sm font-extrabold text-[#010D47]">{act.title}</p>
                     <p className="text-slate-700">{act.description}</p>
                     <p className="text-slate-600">
-                      <strong>Expected Work:</strong> {act.expected_work}
+                      <strong>Expected Deliverables:</strong> {act.expected_work}
                     </p>
                     <p className="text-slate-500">
                       Start: {act.start_date} • Due: {act.due_date}
@@ -1387,6 +1659,19 @@ export default function FacultyDashboardPage() {
                 ))}
               </div>
             )}
+
+            <ConfirmDialog
+              open={Boolean(deleteActivityTarget)}
+              title="Delete Weekly Activity?"
+              message={
+                deleteActivityTarget
+                  ? `Are you sure you want to delete Week ${deleteActivityTarget.week_number} ("${deleteActivityTarget.title}") for Team ${deleteActivityTarget.team_number}?`
+                  : ''
+              }
+              confirmLabel="Yes, Delete Activity"
+              onCancel={() => setDeleteActivityTarget(null)}
+              onConfirm={handleDeleteWeeklyActivity}
+            />
           </div>
         )
       })()}

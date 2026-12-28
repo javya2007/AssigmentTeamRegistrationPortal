@@ -363,6 +363,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  submitStudentWeeklyActivity: (activityId, formData) =>
+    request(`/api/student/my-team/weekly-activities/${activityId}/submit`, {
+      method: 'POST',
+      body: formData,
+      timeoutMs: 60000,
+    }),
+  getStudentActivityAttachmentPath: (attachmentId) =>
+    `/api/student/my-team/weekly-activities/attachments/${attachmentId}`,
   getStudentTeamVisits: () => request('/api/student/my-team/visits'),
   getStudentTeamReviews: () => request('/api/student/my-team/reviews'),
   getStudentVisitPhotoPath: (visitId) => `/api/student/my-team/visits/${visitId}/photo`,
@@ -397,6 +405,14 @@ export const api = {
     })
     const qs = params.toString()
     return request(`/api/admin/faculty-monitoring-analytics${qs ? `?${qs}` : ''}`)
+  },
+  getAdminWeeklyActivityMonitoring: (filters = {}) => {
+    const params = new URLSearchParams()
+    Object.entries(filters).forEach(([k, v]) => {
+      if (v !== '' && v !== null && v !== undefined) params.set(k, v)
+    })
+    const qs = params.toString()
+    return request(`/api/admin/weekly-activity-monitoring${qs ? `?${qs}` : ''}`)
   },
   getAdminStudents: ({ search = '', section = '', status = '', page = null, page_size = 25 } = {}) => {
     const params = new URLSearchParams()
@@ -798,11 +814,27 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  createFacultyWeeklyActivitiesBulk: (payload) =>
+    request('/api/faculty/weekly-activities/bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   updateFacultyWeeklyActivity: (activityId, payload) =>
     request(`/api/faculty/weekly-activities/${activityId}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  deleteFacultyWeeklyActivity: (activityId) =>
+    request(`/api/faculty/weekly-activities/${activityId}`, {
+      method: 'DELETE',
+    }),
+  reviewFacultyWeeklyActivity: (activityId, payload) =>
+    request(`/api/faculty/weekly-activities/${activityId}/review`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getFacultyActivityAttachmentPath: (attachmentId) =>
+    `/api/faculty/weekly-activities/attachments/${attachmentId}`,
   getFacultyVisits: (academicYear = '') => {
     const qs = academicYear ? `?academic_year=${encodeURIComponent(academicYear)}` : ''
     return request(`/api/faculty/visits${qs}`)

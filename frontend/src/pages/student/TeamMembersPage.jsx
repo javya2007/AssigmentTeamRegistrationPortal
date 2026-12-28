@@ -6,14 +6,11 @@ import { useTeamDraft } from '../../context/TeamDraftContext'
 import { REG_NO_REGEX, formatCgpaDisplay, normalizeRegNo, validateTeamDraft } from '../../services/validation'
 import StepProgress from '../../components/StepProgress'
 import StudentDetailFormCard from '../../components/StudentDetailFormCard'
-import DynamicTermsSection from '../../components/DynamicTermsSection'
 import AlertBanner from '../../components/AlertBanner'
 import { TeamMembersSkeleton } from '../../components/Skeletons'
 
 export default function TeamMembersPage() {
   const {
-    termsAccepted,
-    setTermsAccepted,
     teamSize,
     setTeamSize,
     members,
@@ -25,7 +22,6 @@ export default function TeamMembersPage() {
   const [loadingProfile, setLoadingProfile] = useState(true)
   const [memberErrors, setMemberErrors] = useState([])
   const [teamErrors, setTeamErrors] = useState([])
-  const [termsError, setTermsError] = useState('')
 
   useEffect(() => {
     let active = true
@@ -88,26 +84,12 @@ export default function TeamMembersPage() {
 
   const activeMembers = members.slice(0, teamSize)
 
-  const handleTermsChange = (checked) => {
-    setTermsAccepted(checked)
-    if (checked) {
-      setTermsError('')
-    }
-  }
-
   const handleReviewProceed = (e) => {
     e.preventDefault()
-    if (!termsAccepted) {
-      setTermsError(
-        'Please agree to the team development requirements and additional opportunity to continue.'
-      )
-      return
-    }
     const result = validateTeamDraft(activeMembers, teamSize)
     setMemberErrors(result.memberErrors)
     setTeamErrors(result.teamErrors)
-    if (result.isValid && termsAccepted) {
-      setTermsError('')
+    if (result.isValid) {
       navigate('/register/review')
     } else {
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -186,15 +168,6 @@ export default function TeamMembersPage() {
           ))}
         </div>
 
-        {/* Dynamic Team-Size-Based Terms & Conditions */}
-        <DynamicTermsSection
-          teamSize={teamSize}
-          accepted={termsAccepted}
-          onAcceptChange={handleTermsChange}
-          showCheckbox
-          error={termsError}
-        />
-
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5">
           <button
             type="button"
@@ -207,8 +180,7 @@ export default function TeamMembersPage() {
 
           <button
             type="submit"
-            disabled={!termsAccepted}
-            className="btn-primary py-3 px-6 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
+            className="btn-primary py-3 px-6"
           >
             Review Team Details
             <ArrowRight className="h-4 w-4" />

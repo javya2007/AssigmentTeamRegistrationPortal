@@ -944,6 +944,18 @@ class WeeklyActivity(Base):
     title: Mapped[str] = mapped_column(String(250), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     expected_work: Mapped[str] = mapped_column(Text, nullable=False)
+    requirements: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reference_links: Mapped[str | None] = mapped_column(Text, nullable=True)
+    instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_locked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    review_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    faculty_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by_faculty_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     due_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -969,7 +981,7 @@ class WeeklyProgress(Base):
     __tablename__ = "weekly_progress"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('NOT_STARTED', 'IN_PROGRESS', 'COMPLETED')",
+            "status IN ('NOT_STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'COMPLETED', 'REVISION_REQUIRED')",
             name="ck_weekly_progress_status",
         ),
     )
@@ -989,12 +1001,52 @@ class WeeklyProgress(Base):
         index=True,
     )
     work_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    work_completed: Mapped[str | None] = mapped_column(Text, nullable=True)
+    challenges_faced: Mapped[str | None] = mapped_column(Text, nullable=True)
+    github_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    deployment_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    faculty_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by_faculty_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     submitted_by: Mapped[str] = mapped_column(String(64), nullable=False)
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
     activity: Mapped["WeeklyActivity"] = relationship(back_populates="progress_entries")
+    attachments: Mapped[list["WeeklyActivityAttachment"]] = relationship(
+        back_populates="progress",
+        cascade="all, delete-orphan",
+        order_by="WeeklyActivityAttachment.id.asc()",
+    )
+
+
+class WeeklyActivityAttachment(Base):
+    __tablename__ = "weekly_activity_attachments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    activity_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("weekly_activities.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    progress_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("weekly_progress.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    attachment_kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    file_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    uploaded_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    progress: Mapped["WeeklyProgress"] = relationship(back_populates="attachments")
 
 
 

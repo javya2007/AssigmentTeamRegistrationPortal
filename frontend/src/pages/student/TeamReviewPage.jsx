@@ -52,7 +52,7 @@ export default function TeamReviewPage() {
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
 
-  if (!validation.isValid || !hasValidTermsAcceptance) {
+  if (!validation.isValid) {
     return <Navigate to="/register/members" replace />
   }
 

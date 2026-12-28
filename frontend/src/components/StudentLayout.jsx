@@ -6,7 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
-  FileCheck2,
+  ClipboardList,
   GraduationCap,
   LogOut,
   Menu,
@@ -38,15 +38,14 @@ export default function StudentLayout() {
   const navItems = user?.has_submitted_team
     ? [
         { to: '/status', label: 'Team Status', icon: CheckCircle2 },
+        { to: '/weekly-activities', label: 'Weekly Activities', icon: ClipboardList },
         { to: '/faculty-guide', label: 'Faculty Guide', icon: GraduationCap },
-        { to: '/terms', label: 'Terms & Conditions', icon: FileCheck2 },
       ]
     : [
         { to: '/rules', label: 'Rules & Regulations', icon: BookOpenCheck },
         { to: '/register/team-size', label: 'Team Size', icon: UsersRound },
         { to: '/register/members', label: 'Team Members', icon: Users },
         { to: '/register/review', label: 'Review Team', icon: ClipboardCheck },
-        { to: '/register/terms', label: 'Terms & Submit', icon: FileCheck2 },
       ]
 
   return (

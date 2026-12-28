@@ -1499,11 +1499,15 @@ class FacultyClearAssignedTeamsResponse(BaseModel):
 
 
 class WeeklyActivityCreateRequest(BaseModel):
-    team_id: int = Field(..., ge=1)
+    team_id: int | None = Field(default=None, ge=1)
+    team_ids: list[int] | None = None
     week_number: int = Field(..., ge=1, le=52)
     title: str = Field(..., min_length=3, max_length=250)
     description: str = Field(..., min_length=5, max_length=2000)
     expected_work: str = Field(..., min_length=3, max_length=2000)
+    requirements: str | None = Field(default=None, max_length=2000)
+    reference_links: str | None = Field(default=None, max_length=1500)
+    instructions: str | None = Field(default=None, max_length=2000)
     start_date: date
     due_date: date
 
@@ -1516,9 +1520,11 @@ class WeeklyActivityCreateRequest(BaseModel):
         return cleaned
 
     @model_validator(mode="after")
-    def validate_dates(self):
+    def validate_dates_and_teams(self):
         if self.due_date < self.start_date:
             raise ValueError("Due date must be on or after start date.")
+        if self.team_id is None and not self.team_ids:
+            raise ValueError("Provide team_id or team_ids.")
         return self
 
 
@@ -1527,6 +1533,9 @@ class WeeklyActivityUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=3, max_length=250)
     description: str | None = Field(default=None, min_length=5, max_length=2000)
     expected_work: str | None = Field(default=None, min_length=3, max_length=2000)
+    requirements: str | None = Field(default=None, max_length=2000)
+    reference_links: str | None = Field(default=None, max_length=1500)
+    instructions: str | None = Field(default=None, max_length=2000)
     start_date: date | None = None
     due_date: date | None = None
 
@@ -1534,16 +1543,27 @@ class WeeklyActivityUpdateRequest(BaseModel):
 class WeeklyProgressUpdateRequest(BaseModel):
     status: str = Field(...)
     work_summary: str | None = Field(default=None, max_length=2000)
+    work_completed: str | None = Field(default=None, max_length=2000)
+    challenges_faced: str | None = Field(default=None, max_length=2000)
+    github_url: str | None = Field(default=None, max_length=500)
+    deployment_url: str | None = Field(default=None, max_length=500)
 
     @field_validator("status")
     @classmethod
     def validate_status(cls, v: str) -> str:
         cleaned = (v or "").strip().upper()
-        if cleaned not in ("NOT_STARTED", "IN_PROGRESS", "COMPLETED"):
-            raise ValueError("Status must be NOT_STARTED, IN_PROGRESS, or COMPLETED.")
+        if cleaned not in (
+            "NOT_STARTED",
+            "IN_PROGRESS",
+            "SUBMITTED",
+            "UNDER_REVIEW",
+            "COMPLETED",
+            "REVISION_REQUIRED",
+        ):
+            raise ValueError("Invalid weekly progress status.")
         return cleaned
 
-    @field_validator("work_summary")
+    @field_validator("work_summary", "work_completed", "challenges_faced", "github_url", "deployment_url")
     @classmethod
     def clean_summary(cls, v: str | None) -> str | None:
         if v is None:
@@ -1552,12 +1572,29 @@ class WeeklyProgressUpdateRequest(BaseModel):
         return cleaned or None
 
 
+class WeeklyActivityAttachmentItem(BaseModel):
+    id: int
+    attachment_kind: str
+    file_name: str
+    content_type: str
+    file_size_bytes: int
+    uploaded_by: str
+    uploaded_at: datetime
+
+
 class WeeklyProgressEntryItem(BaseModel):
     id: int
     status: str
     work_summary: str | None = None
+    work_completed: str | None = None
+    challenges_faced: str | None = None
+    github_url: str | None = None
+    deployment_url: str | None = None
+    faculty_remarks: str | None = None
+    reviewed_at: datetime | None = None
     submitted_by: str
     submitted_at: datetime
+    attachments: list[WeeklyActivityAttachmentItem] = []
 
 
 class WeeklyActivityItem(BaseModel):
@@ -1571,15 +1608,28 @@ class WeeklyActivityItem(BaseModel):
     title: str
     description: str
     expected_work: str
+    requirements: str | None = None
+    reference_links: str | None = None
+    instructions: str | None = None
+    is_locked: bool = False
+    review_status: str | None = None
+    faculty_remarks: str | None = None
+    reviewed_at: datetime | None = None
     start_date: date
     due_date: date
     current_status: str = "NOT_STARTED"
     work_summary: str | None = None
+    work_completed: str | None = None
+    challenges_faced: str | None = None
+    github_url: str | None = None
+    deployment_url: str | None = None
     submitted_by: str | None = None
     submitted_at: datetime | None = None
     is_overdue: bool = False
+    due_soon: bool = False
     created_at: datetime
     updated_at: datetime
+    attachments: list[WeeklyActivityAttachmentItem] = []
     progress_history: list[WeeklyProgressEntryItem] = []
 
 
@@ -1588,7 +1638,26 @@ class FacultyWeeklyActivitiesResponse(BaseModel):
     completed_count: int
     in_progress_count: int
     not_started_count: int
+    submitted_count: int = 0
+    revision_required_count: int = 0
     overdue_count: int
+    activities: list[WeeklyActivityItem] = []
+
+
+class WeeklyActivityReviewRequest(BaseModel):
+    decision: Literal["APPROVE", "REQUEST_REVISION", "COMPLETE"]
+    faculty_remarks: str | None = Field(default=None, max_length=2000)
+    lock_submission: bool = False
+
+
+class AdminWeeklyActivityMonitoringResponse(BaseModel):
+    total_activities_assigned: int = 0
+    total_submissions: int = 0
+    completed_activities: int = 0
+    pending_activities: int = 0
+    overdue_activities: int = 0
+    revision_required_activities: int = 0
+    completion_percentage: float = 0.0
     activities: list[WeeklyActivityItem] = []
 
 

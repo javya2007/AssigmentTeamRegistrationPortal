@@ -14,7 +14,6 @@ const RulesPage = lazy(() => import('./pages/student/RulesPage'))
 const TeamSizePage = lazy(() => import('./pages/student/TeamSizePage'))
 const TeamMembersPage = lazy(() => import('./pages/student/TeamMembersPage'))
 const TeamReviewPage = lazy(() => import('./pages/student/TeamReviewPage'))
-const TermsPage = lazy(() => import('./pages/student/TermsPage'))
 const SubmissionSuccessPage = lazy(() => import('./pages/student/SubmissionSuccessPage'))
 const TeamStatusPage = lazy(() => import('./pages/student/TeamStatusPage'))
 const FacultyGuidePage = lazy(() => import('./pages/student/FacultyGuidePage'))
@@ -138,10 +137,11 @@ export default function App() {
                   </StudentRoute>
                 }
               />
-              <Route path="/register/terms" element={<TermsPage />} />
-              <Route path="/terms" element={<TermsPage />} />
+              <Route path="/register/terms" element={<Navigate to="/register/review" replace />} />
+              <Route path="/terms" element={<Navigate to="/status" replace />} />
               <Route path="/register/success" element={<SubmissionSuccessPage />} />
               <Route path="/status" element={<TeamStatusPage />} />
+              <Route path="/weekly-activities" element={<TeamStatusPage />} />
               <Route path="/faculty-guide" element={<FacultyGuidePage />} />
             </Route>
 

@@ -39,6 +39,7 @@ from app.schemas import (
     AdminStudentCreateRequest,
     AdminStudentListItem,
     AdminTeamApprovalsResponse,
+    AdminWeeklyActivityMonitoringResponse,
     BatchStudentImportResponse,
     BulkEmailRetryResponse,
     ClearAllTeamsResponse,
@@ -84,6 +85,7 @@ from app.services.server_management_service import (
     trigger_server_stop,
 )
 from app.services.validation import resolve_team_academic_year
+from app.services.weekly_activity_service import get_admin_weekly_activity_monitoring
 from app.services.student_import_service import (
     _compute_file_hash,
     generate_sample_template_xlsx,
@@ -657,6 +659,41 @@ def get_admin_faculty_monitoring_analytics(
         project_status_distribution=dist_buckets,
         faculty_names=faculty_names,
         departments=departments,
+    )
+
+
+@router.get(
+    "/weekly-activity-monitoring",
+    response_model=AdminWeeklyActivityMonitoringResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_weekly_activity_monitoring(
+    academic_year: str | None = Query(default=None),
+    faculty_name: str | None = Query(default=None),
+    team_number: str | None = Query(default=None),
+    section: str | None = Query(default=None),
+    week_number: int | None = Query(default=None),
+    activity_status: str | None = Query(default=None),
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return get_admin_weekly_activity_monitoring(
+        db,
+        academic_year=academic_year,
+        faculty_name=faculty_name,
+        team_number=team_number,
+        section=section,
+        week_number=week_number,
+        activity_status=activity_status,
     )
 
 

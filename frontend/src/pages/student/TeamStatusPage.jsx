@@ -32,6 +32,7 @@ export default function TeamStatusPage() {
   const [showTitleHistory, setShowTitleHistory] = useState(false)
   const [weeklyActivities, setWeeklyActivities] = useState([])
   const [weeklyDrafts, setWeeklyDrafts] = useState({})
+  const [expandedActivityIds, setExpandedActivityIds] = useState({})
   const [savingActivityId, setSavingActivityId] = useState(null)
   const [teamVisits, setTeamVisits] = useState([])
   const [teamReviews, setTeamReviews] = useState(null)
@@ -186,24 +187,33 @@ export default function TeamStatusPage() {
     }
   }
 
-  const handleUpdateWeeklyProgress = async (e, act) => {
+  const handleSubmitWeeklyActivity = async (e, act) => {
     e.preventDefault()
     setError('')
     setNotice('')
-    const draft = weeklyDrafts[act.id] || {
-      status: act.current_status || 'IN_PROGRESS',
-      work_summary: act.work_summary || '',
+    const draft = weeklyDrafts[act.id] || {}
+    const progressDesc = (draft.progress_description ?? draft.work_summary ?? '').trim()
+    const workCompleted = (draft.work_completed ?? '').trim()
+    if (progressDesc.length < 3 || workCompleted.length < 3) {
+      setError('Please provide both Progress Description and Work Completed (min 3 characters).')
+      return
     }
     setSavingActivityId(act.id)
     try {
-      const updated = await api.updateStudentWeeklyProgress(act.id, {
-        status: draft.status,
-        work_summary: draft.work_summary?.trim() || null,
-      })
+      const fd = new FormData()
+      fd.append('progress_description', progressDesc)
+      fd.append('work_completed', workCompleted)
+      if (draft.challenges_faced?.trim()) fd.append('challenges_faced', draft.challenges_faced.trim())
+      if (draft.github_url?.trim()) fd.append('github_url', draft.github_url.trim())
+      if (draft.deployment_url?.trim()) fd.append('deployment_url', draft.deployment_url.trim())
+      if (draft.document) fd.append('document', draft.document)
+      if (draft.screenshot) fd.append('screenshot', draft.screenshot)
+
+      const updated = await api.submitStudentWeeklyActivity(act.id, fd)
       setWeeklyActivities((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))
-      setNotice(`Updated Week ${act.week_number} progress to ${updated.current_status.replace(/_/g, ' ')}.`)
+      setNotice(`Submitted Week ${act.week_number} weekly activity successfully.`)
     } catch (err) {
-      setError(err.message || 'Unable to update weekly activity progress.')
+      setError(err.message || 'Unable to submit weekly activity.')
     } finally {
       setSavingActivityId(null)
     }
@@ -808,127 +818,346 @@ export default function TeamStatusPage() {
             )
           })()}
 
-          {/* Weekly Activities & Progress Section */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-extrabold text-[#010D47]">
-                Weekly Activities ({weeklyActivities.length})
-              </h2>
-              <span className="text-xs text-slate-500">
-                {isTeamLeader
-                  ? 'Team Leader can update weekly completion status and work summary.'
-                  : 'View weekly milestones assigned by your faculty guide.'}
-              </span>
-            </div>
+          {/* Weekly Activities Dashboard & Submissions Section */}
+          {(() => {
+            const totalActs = weeklyActivities.length
+            const completedActs = weeklyActivities.filter((a) => a.current_status === 'COMPLETED').length
+            const overdueActs = weeklyActivities.filter((a) => a.is_overdue).length
+            const pendingActs = weeklyActivities.filter((a) => a.current_status !== 'COMPLETED').length
+            const progressPct = totalActs > 0 ? Math.round((completedActs / totalActs) * 100) : 0
+            const dueSoonActs = weeklyActivities.filter((a) => a.due_soon)
+            const revisionActs = weeklyActivities.filter((a) => a.current_status === 'REVISION_REQUIRED')
 
-            {weeklyActivities.length === 0 ? (
-              <p className="text-xs text-slate-500">
-                No weekly activities have been assigned by your faculty guide yet.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {weeklyActivities.map((act) => {
-                  const draft = weeklyDrafts[act.id] || {
-                    status: act.current_status || 'NOT_STARTED',
-                    work_summary: act.work_summary || '',
-                  }
-                  return (
-                    <div
-                      key={act.id}
-                      className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-full bg-orange-100 px-2.5 py-0.5 font-bold text-orange-800">
-                            Week {act.week_number}
-                          </span>
-                          <span className="font-extrabold text-sm text-[#010D47]">
-                            {act.title}
-                          </span>
-                        </div>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 font-bold ${
-                            act.current_status === 'COMPLETED'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : act.current_status === 'IN_PROGRESS'
-                              ? 'bg-blue-100 text-blue-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {act.current_status.replace(/_/g, ' ')}
-                        </span>
-                      </div>
-                      <p className="text-slate-700">{act.description}</p>
-                      <p className="text-slate-600">
-                        <strong>Expected Work:</strong> {act.expected_work}
-                      </p>
-                      <p className="text-slate-500">
-                        Due Date: {act.due_date}
-                        {act.submitted_by
-                          ? ` • Last updated by ${act.submitted_by} on ${new Date(act.submitted_at).toLocaleString()}`
-                          : ''}
-                      </p>
-                      {act.work_summary && (
-                        <p className="rounded-lg bg-white p-2 text-slate-700 border border-slate-200">
-                          <strong>Latest Work Summary:</strong> {act.work_summary}
-                        </p>
-                      )}
-                      {isTeamLeader && (
-                        <form
-                          onSubmit={(e) => handleUpdateWeeklyProgress(e, act)}
-                          className="pt-2 grid grid-cols-1 gap-2 sm:grid-cols-4 items-end"
-                        >
-                          <div>
-                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
-                              Completion Status
-                            </label>
-                            <select
-                              value={draft.status}
-                              onChange={(e) =>
-                                setWeeklyDrafts((prev) => ({
-                                  ...prev,
-                                  [act.id]: { ...draft, status: e.target.value },
-                                }))
-                              }
-                              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                            >
-                              <option value="NOT_STARTED">NOT_STARTED</option>
-                              <option value="IN_PROGRESS">IN_PROGRESS</option>
-                              <option value="COMPLETED">COMPLETED</option>
-                            </select>
-                          </div>
-                          <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
-                              Weekly Work Summary
-                            </label>
-                            <input
-                              type="text"
-                              value={draft.work_summary}
-                              onChange={(e) =>
-                                setWeeklyDrafts((prev) => ({
-                                  ...prev,
-                                  [act.id]: { ...draft, work_summary: e.target.value },
-                                }))
-                              }
-                              placeholder="Summarize completed work..."
-                              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                            />
-                          </div>
-                          <button
-                            type="submit"
-                            disabled={savingActivityId === act.id}
-                            className="btn-primary py-1.5 px-4 text-xs"
-                          >
-                            {savingActivityId === act.id ? 'Saving...' : 'Update Progress'}
-                          </button>
-                        </form>
-                      )}
+            const statusBadgeClass = (act) => {
+              if (act.is_overdue && act.current_status !== 'COMPLETED') return 'bg-red-100 text-red-800 border-red-200'
+              const st = act.current_status
+              if (st === 'COMPLETED') return 'bg-emerald-100 text-emerald-800 border-emerald-200'
+              if (st === 'IN_PROGRESS') return 'bg-blue-100 text-blue-800 border-blue-200'
+              if (st === 'SUBMITTED') return 'bg-orange-100 text-orange-800 border-orange-200'
+              if (st === 'UNDER_REVIEW') return 'bg-purple-100 text-purple-800 border-purple-200'
+              if (st === 'REVISION_REQUIRED') return 'bg-red-100 text-orange-900 border-red-300'
+              return 'bg-slate-200 text-slate-700 border-slate-300'
+            }
+
+            return (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <div>
+                    <h2 className="text-base sm:text-lg font-extrabold text-[#010D47]">
+                      Weekly Activities
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Team {team.team_number} • {team.academic_year || 'Academic Year'} • Guide:{' '}
+                      <strong className="text-[#010D47]">{team.allocated_faculty_name || 'Not Assigned'}</strong>
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-[#010D47] px-3 py-1 text-xs font-bold text-[#00FFFF]">
+                    Overall Progress: {progressPct}%
+                  </span>
+                </div>
+
+                {/* Dashboard Summary Cards */}
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                  {[
+                    { label: 'Total Activities', val: totalActs, tone: 'bg-[#F5F7FC] border-slate-200 text-[#010D47]' },
+                    { label: 'Completed', val: completedActs, tone: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+                    { label: 'Pending', val: pendingActs, tone: 'bg-amber-50 border-amber-200 text-amber-800' },
+                    { label: 'Overdue', val: overdueActs, tone: 'bg-red-50 border-red-200 text-red-800' },
+                    { label: 'Progress %', val: `${progressPct}%`, tone: 'bg-blue-50 border-blue-200 text-blue-800' },
+                  ].map((c) => (
+                    <div key={c.label} className={`rounded-xl border p-3 text-center ${c.tone}`}>
+                      <p className="text-[10px] font-bold uppercase opacity-80">{c.label}</p>
+                      <p className="mt-1 text-lg font-black">{c.val}</p>
                     </div>
-                  )
-                })}
+                  ))}
+                </div>
+
+                <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                  <div className="h-full bg-emerald-600 transition-all" style={{ width: `${progressPct}%` }} />
+                </div>
+
+                {/* Notifications & Deadlines */}
+                {dueSoonActs.length > 0 && (
+                  <AlertBanner type="warning" title="Upcoming Deadline Reminder">
+                    {dueSoonActs.length} weekly activity(s) due within 48 hours:{' '}
+                    {dueSoonActs.map((a) => `Week ${a.week_number} (${a.due_date})`).join(', ')}.
+                  </AlertBanner>
+                )}
+                {revisionActs.length > 0 && (
+                  <AlertBanner type="error" title="Revision Requested by Faculty">
+                    {revisionActs.length} weekly activity(s) require revision. Please review faculty remarks and resubmit.
+                  </AlertBanner>
+                )}
+
+                {weeklyActivities.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No weekly activities have been assigned by your faculty guide yet.
+                  </p>
+                ) : (
+                  <div className="space-y-4">
+                    {weeklyActivities.map((act) => {
+                      const draft = weeklyDrafts[act.id] || {
+                        progress_description: act.work_summary || '',
+                        work_completed: act.work_completed || '',
+                        challenges_faced: act.challenges_faced || '',
+                        github_url: act.github_url || '',
+                        deployment_url: act.deployment_url || '',
+                        document: null,
+                        screenshot: null,
+                      }
+                      const showDetails = Boolean(expandedActivityIds[act.id])
+                      return (
+                        <div
+                          key={act.id}
+                          className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-full bg-orange-100 px-2.5 py-0.5 font-bold text-orange-800">
+                                Week {act.week_number}
+                              </span>
+                              <span className="font-extrabold text-sm text-[#010D47]">
+                                {act.title}
+                              </span>
+                              {act.due_soon && (
+                                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                  Due Soon
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className={`rounded-full border px-2.5 py-0.5 font-bold ${statusBadgeClass(act)}`}>
+                                {act.is_overdue && act.current_status !== 'COMPLETED'
+                                  ? 'OVERDUE'
+                                  : act.current_status.replace(/_/g, ' ')}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedActivityIds((prev) => ({
+                                    ...prev,
+                                    [act.id]: !prev[act.id],
+                                  }))
+                                }
+                                className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
+                              >
+                                {showDetails ? 'Hide Details' : 'Activity Details'}
+                              </button>
+                            </div>
+                          </div>
+
+                          <p className="text-slate-700">{act.description}</p>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-500">
+                            <span>Assigned: {act.start_date}</span>
+                            <span>Due: <strong className="text-[#010D47]">{act.due_date}</strong></span>
+                            <span>Expected Deliverables: {act.expected_work}</span>
+                          </div>
+
+                          {act.faculty_remarks && (
+                            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                              <strong>Faculty Remarks:</strong> {act.faculty_remarks}
+                            </div>
+                          )}
+
+                          {showDetails && (
+                            <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+                              {act.requirements && (
+                                <p><strong>Requirements:</strong> {act.requirements}</p>
+                              )}
+                              {act.instructions && (
+                                <p><strong>Instructions:</strong> {act.instructions}</p>
+                              )}
+                              {act.reference_links && (
+                                <p><strong>Reference Links:</strong> {act.reference_links}</p>
+                              )}
+                              {act.work_summary && (
+                                <p><strong>Latest Progress:</strong> {act.work_summary}</p>
+                              )}
+                              {act.work_completed && (
+                                <p><strong>Work Completed:</strong> {act.work_completed}</p>
+                              )}
+                              {act.challenges_faced && (
+                                <p><strong>Challenges Faced:</strong> {act.challenges_faced}</p>
+                              )}
+                              <div className="flex flex-wrap gap-3">
+                                {act.github_url && (
+                                  <a href={act.github_url} target="_blank" rel="noreferrer" className="font-bold text-blue-700 underline">
+                                    GitHub Repo
+                                  </a>
+                                )}
+                                {act.deployment_url && (
+                                  <a href={act.deployment_url} target="_blank" rel="noreferrer" className="font-bold text-blue-700 underline">
+                                    Deployment URL
+                                  </a>
+                                )}
+                              </div>
+                              {act.attachments?.length > 0 && (
+                                <div className="flex flex-wrap gap-2 pt-1">
+                                  {act.attachments.map((att) => (
+                                    <span key={att.id} className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-[#010D47]">
+                                      {att.attachment_kind}: {att.file_name}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {isTeamLeader && !act.is_locked && (
+                            <form
+                              onSubmit={(e) => handleSubmitWeeklyActivity(e, act)}
+                              className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3"
+                            >
+                              <p className="font-extrabold text-[#010D47] uppercase text-[11px]">
+                                Submit Weekly Activity Progress
+                              </p>
+                              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                <div>
+                                  <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                    Progress Description *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    required
+                                    value={draft.progress_description}
+                                    onChange={(e) =>
+                                      setWeeklyDrafts((prev) => ({
+                                        ...prev,
+                                        [act.id]: { ...draft, progress_description: e.target.value },
+                                      }))
+                                    }
+                                    placeholder="Describe current progress..."
+                                    className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                    Work Completed *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    required
+                                    value={draft.work_completed}
+                                    onChange={(e) =>
+                                      setWeeklyDrafts((prev) => ({
+                                        ...prev,
+                                        [act.id]: { ...draft, work_completed: e.target.value },
+                                      }))
+                                    }
+                                    placeholder="Tasks completed this week..."
+                                    className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                    Challenges Faced (Optional)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={draft.challenges_faced}
+                                    onChange={(e) =>
+                                      setWeeklyDrafts((prev) => ({
+                                        ...prev,
+                                        [act.id]: { ...draft, challenges_faced: e.target.value },
+                                      }))
+                                    }
+                                    placeholder="Any blockers..."
+                                    className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+                                  />
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                      GitHub URL (Optional)
+                                    </label>
+                                    <input
+                                      type="url"
+                                      value={draft.github_url}
+                                      onChange={(e) =>
+                                        setWeeklyDrafts((prev) => ({
+                                          ...prev,
+                                          [act.id]: { ...draft, github_url: e.target.value },
+                                        }))
+                                      }
+                                      placeholder="https://github.com/..."
+                                      className="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                      Deployment URL (Optional)
+                                    </label>
+                                    <input
+                                      type="url"
+                                      value={draft.deployment_url}
+                                      onChange={(e) =>
+                                        setWeeklyDrafts((prev) => ({
+                                          ...prev,
+                                          [act.id]: { ...draft, deployment_url: e.target.value },
+                                        }))
+                                      }
+                                      placeholder="https://..."
+                                      className="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs"
+                                    />
+                                  </div>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                    Document / PDF Upload (Optional)
+                                  </label>
+                                  <input
+                                    type="file"
+                                    accept=".pdf,.doc,.docx,application/pdf"
+                                    onChange={(e) =>
+                                      setWeeklyDrafts((prev) => ({
+                                        ...prev,
+                                        [act.id]: { ...draft, document: e.target.files?.[0] || null },
+                                      }))
+                                    }
+                                    className="w-full rounded-xl border border-slate-300 px-2.5 py-1 text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                    Screenshot Upload (Optional)
+                                  </label>
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    onChange={(e) =>
+                                      setWeeklyDrafts((prev) => ({
+                                        ...prev,
+                                        [act.id]: { ...draft, screenshot: e.target.files?.[0] || null },
+                                      }))
+                                    }
+                                    className="w-full rounded-xl border border-slate-300 px-2.5 py-1 text-xs"
+                                  />
+                                </div>
+                              </div>
+                              <div className="flex justify-end">
+                                <button
+                                  type="submit"
+                                  disabled={savingActivityId === act.id}
+                                  className="btn-primary py-2 px-5 text-xs"
+                                >
+                                  {savingActivityId === act.id ? 'Submitting...' : 'Submit Weekly Activity'}
+                                </button>
+                              </div>
+                            </form>
+                          )}
+                          {act.is_locked && (
+                            <p className="text-[11px] font-bold text-emerald-700">
+                              Submission locked/completed by faculty guide.
+                            </p>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            )
+          })()}
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
             <p className="text-xs sm:text-sm text-slate-500">

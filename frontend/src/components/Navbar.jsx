@@ -75,9 +75,6 @@ export default function Navbar() {
               >
                 Team Registration
               </NavLink>
-              <NavLink to="/terms" className={navLinkClass} onClick={onSelect}>
-                Terms
-              </NavLink>
             </>
           )}
         </>
