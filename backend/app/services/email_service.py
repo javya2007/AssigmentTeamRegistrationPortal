@@ -253,13 +253,22 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         os.getenv("EMAIL_PROVIDER") or settings.EMAIL_PROVIDER or "gmail_api"
     ).strip().lower()
     google_client_id = (
-        os.getenv("GOOGLE_CLIENT_ID") or settings.GOOGLE_CLIENT_ID or ""
+        os.getenv("GOOGLE_CLIENT_ID")
+        or os.getenv("GMAIL_CLIENT_ID")
+        or settings.GOOGLE_CLIENT_ID
+        or ""
     ).strip()
     google_client_secret = (
-        os.getenv("GOOGLE_CLIENT_SECRET") or settings.GOOGLE_CLIENT_SECRET or ""
+        os.getenv("GOOGLE_CLIENT_SECRET")
+        or os.getenv("GMAIL_CLIENT_SECRET")
+        or settings.GOOGLE_CLIENT_SECRET
+        or ""
     ).strip()
     google_refresh_token = (
-        os.getenv("GOOGLE_REFRESH_TOKEN") or settings.GOOGLE_REFRESH_TOKEN or ""
+        os.getenv("GOOGLE_REFRESH_TOKEN")
+        or os.getenv("GMAIL_REFRESH_TOKEN")
+        or settings.GOOGLE_REFRESH_TOKEN
+        or ""
     ).strip()
     google_redirect_uri = (
         os.getenv("GOOGLE_REDIRECT_URI")

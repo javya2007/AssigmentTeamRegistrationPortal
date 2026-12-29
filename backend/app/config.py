@@ -99,9 +99,18 @@ class Settings(BaseSettings):
 
     # Email Configuration (Gmail REST API OAuth2 / Resend HTTPS API; never hardcode credentials)
     EMAIL_PROVIDER: str = "gmail_api"
-    GOOGLE_CLIENT_ID: str = ""
-    GOOGLE_CLIENT_SECRET: str = ""
-    GOOGLE_REFRESH_TOKEN: str = ""
+    GOOGLE_CLIENT_ID: str = Field(
+        default="",
+        validation_alias=AliasChoices("GOOGLE_CLIENT_ID", "GMAIL_CLIENT_ID"),
+    )
+    GOOGLE_CLIENT_SECRET: str = Field(
+        default="",
+        validation_alias=AliasChoices("GOOGLE_CLIENT_SECRET", "GMAIL_CLIENT_SECRET"),
+    )
+    GOOGLE_REFRESH_TOKEN: str = Field(
+        default="",
+        validation_alias=AliasChoices("GOOGLE_REFRESH_TOKEN", "GMAIL_REFRESH_TOKEN"),
+    )
     GOOGLE_REDIRECT_URI: str = "https://developers.google.com/oauthplayground"
     EMAIL_FROM_NAME: str = "Assignment Team Registration Portal"
     EMAIL_REPLY_TO: str = ""
