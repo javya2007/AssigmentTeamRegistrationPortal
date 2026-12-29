@@ -11,6 +11,7 @@ export function useAutoRefresh(refreshFn, { intervalMs = 10000, enabled = true }
   const fnRef = useRef(refreshFn)
   const inFlightRef = useRef(false)
   const abortRef = useRef(null)
+  const errorStreakRef = useRef(0)
 
   useEffect(() => {
     fnRef.current = refreshFn
@@ -20,30 +21,45 @@ export function useAutoRefresh(refreshFn, { intervalMs = 10000, enabled = true }
     if (!enabled) return undefined
 
     let unmounted = false
+    let timerId = null
+
+    const scheduleNext = () => {
+      if (unmounted) return
+      const backoffFactor = Math.min(4, 2 ** errorStreakRef.current)
+      const delay = Math.min(60000, intervalMs * (errorStreakRef.current > 0 ? backoffFactor : 1))
+      timerId = setTimeout(run, delay)
+    }
 
     const run = async () => {
       if (unmounted) return
-      if (typeof document !== 'undefined' && document.hidden) return
+      if (typeof document !== 'undefined' && document.hidden) {
+        scheduleNext()
+        return
+      }
       if (inFlightRef.current) return
       inFlightRef.current = true
       const controller = new AbortController()
       abortRef.current = controller
       try {
         await fnRef.current?.({ signal: controller.signal })
+        errorStreakRef.current = 0
       } catch {
-        // Silent background refresh; foreground errors remain handled by callers.
+        errorStreakRef.current = Math.min(4, errorStreakRef.current + 1)
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null
         }
         inFlightRef.current = false
+        scheduleNext()
       }
     }
 
-    const timer = setInterval(run, intervalMs)
+    scheduleNext()
 
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
+        errorStreakRef.current = 0
+        if (timerId) clearTimeout(timerId)
         run()
       }
     }
@@ -54,7 +70,7 @@ export function useAutoRefresh(refreshFn, { intervalMs = 10000, enabled = true }
 
     return () => {
       unmounted = true
-      clearInterval(timer)
+      if (timerId) clearTimeout(timerId)
       if (abortRef.current) {
         abortRef.current.abort()
         abortRef.current = null

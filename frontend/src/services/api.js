@@ -121,10 +121,16 @@ function handleUnauthorizedResponse(path) {
 async function fetchWithTimeout(url, fetchOptions, timeoutMs = API_REQUEST_TIMEOUT_MS) {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+  const callerSignal = fetchOptions.signal
+  const onCallerAbort = () => controller.abort()
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort()
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true })
+  }
   try {
     return await fetch(url, {
       ...fetchOptions,
-      signal: fetchOptions.signal || controller.signal,
+      signal: controller.signal,
     })
   } catch (err) {
     if (err?.name === 'AbortError') {
@@ -139,6 +145,7 @@ async function fetchWithTimeout(url, fetchOptions, timeoutMs = API_REQUEST_TIMEO
     )
   } finally {
     clearTimeout(timeoutId)
+    if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort)
   }
 }
 
@@ -158,8 +165,9 @@ async function request(path, options = {}) {
     const isFormData = options.body instanceof FormData
     const { timeoutMs, authRole: _authRole, retries: _retries, ...fetchOverrides } = options
 
+    const isBodyMethod = method !== 'GET' && method !== 'HEAD'
     const headers = {
-      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(!isFormData && isBodyMethod ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     }

@@ -532,8 +532,13 @@ def ensure_performance_indexes(target_engine=None) -> None:
     ddl_statements = (
         "CREATE INDEX IF NOT EXISTS ix_teams_approval_status ON teams (approval_status)",
         "CREATE INDEX IF NOT EXISTS ix_teams_final_accepted_at ON teams (final_accepted_at)",
+        "CREATE INDEX IF NOT EXISTS ix_teams_is_final_accepted_approval ON teams (is_final_accepted, approval_status)",
         "CREATE INDEX IF NOT EXISTS ix_students_year ON students (year)",
         "CREATE INDEX IF NOT EXISTS ix_faculty_team_allocations_faculty_id ON faculty_team_allocations (faculty_id)",
+        "CREATE INDEX IF NOT EXISTS ix_email_logs_status_type_retry ON email_logs (status, notification_type, next_retry_at)",
+        "CREATE INDEX IF NOT EXISTS ix_email_logs_created_at_desc ON email_logs (created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS ix_faculties_eligible_status ON faculties (is_eligible_for_selection, status, final_accepted_at)",
+        "CREATE INDEX IF NOT EXISTS ix_team_members_team_id_order ON team_members (team_id, member_order)",
     )
     try:
         with eng.begin() as conn:

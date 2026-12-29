@@ -1,10 +1,9 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import {
   AlertTriangle,
   ArrowRightLeft,
-  Copy,
   Download,
   Eye,
   FileSpreadsheet,
@@ -122,14 +121,6 @@ export default function AdminFacultyPage() {
   const [totalPages, setTotalPages] = useState(1)
   const [totalCount, setTotalCount] = useState(0)
 
-  // Dashboard Faculty-wise Allocation view state (matches reference layout)
-  const [dashFacultySearch, setDashFacultySearch] = useState('')
-  const [dashFacultyFilter, setDashFacultyFilter] = useState('all') // all | assigned | pending
-
-  // Editable 2P/3P/4P team counts state
-  const [countDrafts, setCountDrafts] = useState({})
-  const [savingCountId, setSavingCountId] = useState(null)
-  const [resettingCounts, setResettingCounts] = useState(false)
   const [yearAllocSummary, setYearAllocSummary] = useState(null)
   const [yearAllocDrafts, setYearAllocDrafts] = useState({})
   const [savingYearAllocId, setSavingYearAllocId] = useState(null)
@@ -361,6 +352,25 @@ export default function AdminFacultyPage() {
       setError('')
     }
     try {
+      if (silent) {
+        const [ovData, listData] = await Promise.all([
+          api.getFacultyOverview(),
+          api.getFaculties({
+            search: debouncedSearch.trim(),
+            status: statusFilter,
+            has_teams: hasTeamsFilter,
+            sort_by: sortBy,
+            sort_dir: sortDir,
+            page,
+            page_size: 25,
+          }),
+        ])
+        setOverview(ovData)
+        setFaculties(listData.items || [])
+        setTotalPages(listData.total_pages || 1)
+        setTotalCount(listData.total || 0)
+        return
+      }
       const [ovData, listData, selectData, srvData, yearAllocData] = await Promise.all([
         api.getFacultyOverview(),
         api.getFaculties({
@@ -431,7 +441,7 @@ export default function AdminFacultyPage() {
     },
     {
       intervalMs: 10000,
-      enabled: savingCountId === null,
+      enabled: savingYearAllocId === null,
     }
   )
 
@@ -757,159 +767,6 @@ export default function AdminFacultyPage() {
     }
   }
 
-  const handleCopyAllocationReport = async (rows, totals) => {
-    const lines = [
-      'RGMCET — CSE | Faculty Project Team Management | AY 2026-27 | II Semester',
-      'No.\tFaculty Name\t2P\t3P\t4P\tTeams\tStudents',
-      ...rows.map(
-        (f) =>
-          `${f.original_serial_number}\t${f.name}\t${f.two_p_teams}\t${f.three_p_teams}\t${f.four_p_teams}\t${f.total_teams}\t${f.total_students}`
-      ),
-      `Grand total\t\t${totals.twoP}\t${totals.threeP}\t${totals.fourP}\t${totals.teams}\t${totals.students}`,
-    ]
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'))
-      setNotice('Faculty allocation summary copied to clipboard.')
-    } catch {
-      setError('Unable to access clipboard; use Excel or PDF export instead.')
-    }
-  }
-
-  const getRowCounts = (f) => {
-    const draft = countDrafts[f.id]
-    const twoP = draft?.two_p_teams !== undefined ? Number(draft.two_p_teams) : Number(f.two_p_teams || 0)
-    const threeP = draft?.three_p_teams !== undefined ? Number(draft.three_p_teams) : Number(f.three_p_teams || 0)
-    const fourP = draft?.four_p_teams !== undefined ? Number(draft.four_p_teams) : Number(f.four_p_teams || 0)
-    const maxTeams = draft?.max_teams !== undefined ? Number(draft.max_teams) : Number(f.max_teams ?? 4)
-    const safe2 = Number.isFinite(twoP) && twoP >= 0 ? Math.floor(twoP) : 0
-    const safe3 = Number.isFinite(threeP) && threeP >= 0 ? Math.floor(threeP) : 0
-    const safe4 = Number.isFinite(fourP) && fourP >= 0 ? Math.floor(fourP) : 0
-    const safeMax = Number.isFinite(maxTeams) && maxTeams >= 0 ? Math.min(50, Math.floor(maxTeams)) : 4
-    const allocated = Number(f.allocated_teams || 0)
-    return {
-      two_p_teams: safe2,
-      three_p_teams: safe3,
-      four_p_teams: safe4,
-      max_teams: safeMax,
-      allocated_teams: allocated,
-      remaining_slots: Math.max(0, safeMax - allocated),
-      total_teams: safe2 + safe3 + safe4,
-      total_students: 2 * safe2 + 3 * safe3 + 4 * safe4,
-    }
-  }
-
-  const handleCountDraftChange = (f, field, rawValue) => {
-    const cap = field === 'max_teams' ? 50 : 999
-    const parsed = rawValue === '' ? 0 : Math.max(0, Math.min(cap, Math.floor(Number(rawValue) || 0)))
-    setCountDrafts((prev) => {
-      const current = prev[f.id] || {
-        two_p_teams: f.two_p_teams || 0,
-        three_p_teams: f.three_p_teams || 0,
-        four_p_teams: f.four_p_teams || 0,
-        max_teams: f.max_teams ?? 4,
-      }
-      return {
-        ...prev,
-        [f.id]: {
-          ...current,
-          [field]: parsed,
-        },
-      }
-    })
-  }
-
-  const handleSaveRowCounts = async (f) => {
-    const next = getRowCounts(f)
-    if (
-      next.two_p_teams === (f.two_p_teams || 0) &&
-      next.three_p_teams === (f.three_p_teams || 0) &&
-      next.four_p_teams === (f.four_p_teams || 0) &&
-      next.max_teams === (f.max_teams ?? 4)
-    ) {
-      return
-    }
-    const prevFaculties = faculties
-    const prevOverview = overview
-    const optimisticItem = {
-      ...f,
-      two_p_teams: next.two_p_teams,
-      three_p_teams: next.three_p_teams,
-      four_p_teams: next.four_p_teams,
-      max_teams: next.max_teams,
-      remaining_slots: next.remaining_slots,
-      total_teams: next.total_teams,
-      total_students: next.total_students,
-    }
-
-    // Optimistic UI update across both faculty table and overview workload immediately
-    setFaculties((prev) => prev.map((item) => (item.id === f.id ? optimisticItem : item)))
-    setOverview((prev) => {
-      if (!prev || !Array.isArray(prev.faculty_workload)) return prev
-      const nextWorkload = prev.faculty_workload.map((item) =>
-        item.id === f.id ? optimisticItem : item
-      )
-      return {
-        ...prev,
-        faculty_workload: nextWorkload,
-        assigned_faculty: nextWorkload.filter((x) => x.total_teams > 0).length,
-        total_two_p_teams: nextWorkload.reduce((s, x) => s + (x.two_p_teams || 0), 0),
-        total_three_p_teams: nextWorkload.reduce((s, x) => s + (x.three_p_teams || 0), 0),
-        total_four_p_teams: nextWorkload.reduce((s, x) => s + (x.four_p_teams || 0), 0),
-        total_allocated_teams: nextWorkload.reduce((s, x) => s + (x.total_teams || 0), 0),
-        total_students_under_faculty: nextWorkload.reduce((s, x) => s + (x.total_students || 0), 0),
-      }
-    })
-    setSavingCountId(f.id)
-    setError('')
-    try {
-      const updated = await api.updateFacultyTeamCounts(f.id, {
-        two_p_teams: next.two_p_teams,
-        three_p_teams: next.three_p_teams,
-        four_p_teams: next.four_p_teams,
-        max_teams: next.max_teams,
-      })
-      setFaculties((prev) => prev.map((item) => (item.id === f.id ? updated : item)))
-      setOverview((prev) => {
-        if (!prev || !Array.isArray(prev.faculty_workload)) return prev
-        const syncedWorkload = prev.faculty_workload.map((item) =>
-          item.id === f.id ? updated : item
-        )
-        return { ...prev, faculty_workload: syncedWorkload }
-      })
-      setCountDrafts((prev) => {
-        const copy = { ...prev }
-        delete copy[f.id]
-        return copy
-      })
-      setNotice(
-        `Saved team counts for ${f.name}: ${updated.two_p_teams} (2P), ${updated.three_p_teams} (3P), ${updated.four_p_teams} (4P) — ${updated.total_teams} teams, ${updated.total_students} students.`
-      )
-    } catch (err) {
-      // Roll back optimistic state on backend failure
-      setFaculties(prevFaculties)
-      setOverview(prevOverview)
-      setError(err.message || `Failed to save team counts for ${f.name}.`)
-    } finally {
-      setSavingCountId(null)
-    }
-  }
-
-  const handleResetAllCounts = async () => {
-    setResettingCounts(true)
-    setError('')
-    setNotice('')
-    try {
-      const res = await api.resetFacultyTeamCounts()
-      setCountDrafts({})
-      setNotice(res.message || 'Reset all editable team counts.')
-      await refreshAll()
-    } catch (err) {
-      setError(err.message || 'Failed to reset team counts.')
-    } finally {
-      setResettingCounts(false)
-    }
-  }
-
   const portalStatusVal = (
     serverStatus?.faculty_selection_status || 'RUNNING'
   ).toUpperCase()
@@ -921,42 +778,6 @@ export default function AdminFacultyPage() {
       : portalStatusVal === 'STOPPED'
       ? 'bg-red-100 text-red-800 border-red-200'
       : 'bg-amber-100 text-amber-800 border-amber-200'
-
-  const deferredDashFacultySearch = useDeferredValue(dashFacultySearch)
-
-  const dashFilteredFaculties = useMemo(() => {
-    const q = deferredDashFacultySearch.trim().toLowerCase()
-    return [...(overview?.faculty_workload || [])]
-      .sort((a, b) => a.original_serial_number - b.original_serial_number)
-      .filter((f) => {
-        if (dashFacultyFilter === 'assigned' && f.total_teams === 0) return false
-        if (dashFacultyFilter === 'pending' && f.total_teams > 0) return false
-        if (q) {
-          if (
-            !f.name.toLowerCase().includes(q) &&
-            !(f.faculty_code || '').toLowerCase().includes(q)
-          ) {
-            return false
-          }
-        }
-        return true
-      })
-  }, [overview?.faculty_workload, dashFacultyFilter, dashFacultySearch])
-
-  const grandTotals = useMemo(
-    () =>
-      dashFilteredFaculties.reduce(
-        (acc, f) => ({
-          twoP: acc.twoP + (f.two_p_teams || 0),
-          threeP: acc.threeP + (f.three_p_teams || 0),
-          fourP: acc.fourP + (f.four_p_teams || 0),
-          teams: acc.teams + (f.total_teams || 0),
-          students: acc.students + (f.total_students || 0),
-        }),
-        { twoP: 0, threeP: 0, fourP: 0, teams: 0, students: 0 }
-      ),
-    [dashFilteredFaculties]
-  )
 
   const totalDistTeams = Math.max(
     1,
@@ -1386,397 +1207,6 @@ export default function AdminFacultyPage() {
               </div>
             </div>
           )}
-
-          {/* Faculty-wise Allocation Table (Matches Reference Layout) */}
-          <div className="portal-card p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold text-[#010D47]">
-                  Faculty-wise allocation
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Live totals calculated directly from manual PostgreSQL team allocations.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleResetAllCounts}
-                  disabled={resettingCounts}
-                  className="btn-outline py-1.5 px-3 text-xs"
-                >
-                  {resettingCounts ? 'Resetting...' : 'Reset counts'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleCopyAllocationReport(dashFilteredFaculties, grandTotals)}
-                  className="btn-outline py-1.5 px-3 text-xs"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  Copy allocation report
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('allocations')}
-                  className="btn-secondary py-1.5 px-3 text-xs"
-                >
-                  <ArrowRightLeft className="h-3.5 w-3.5 text-[#00FFFF]" />
-                  Assign Teams
-                </button>
-                <button
-                  type="button"
-                  onClick={openAddFaculty}
-                  className="btn-primary py-1.5 px-3 text-xs"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add Faculty
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative flex-1">
-                <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-3" />
-                <input
-                  type="text"
-                  value={dashFacultySearch}
-                  onChange={(e) => setDashFacultySearch(e.target.value)}
-                  placeholder="Search faculty name..."
-                  className="w-full rounded-xl border border-slate-300 pl-10 pr-3 py-2 text-sm text-[#010D47]"
-                />
-              </div>
-              <div className="inline-flex rounded-xl border border-slate-200 bg-[#F5F7FC] p-1 gap-1">
-                {[
-                  { key: 'all', label: `All faculty (${overview.total_faculty})` },
-                  {
-                    key: 'assigned',
-                    label: `Assigned (${
-                      overview.assigned_faculty ??
-                      overview.faculty_workload.filter((f) => f.total_teams > 0).length
-                    })`,
-                  },
-                  { key: 'pending', label: `Pending (${overview.faculty_without_teams.length})` },
-                ].map((pill) => (
-                  <button
-                    key={pill.key}
-                    type="button"
-                    onClick={() => setDashFacultyFilter(pill.key)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                      dashFacultyFilter === pill.key
-                        ? 'bg-[#010D47] text-[#00FFFF] shadow-xs'
-                        : 'text-slate-600 hover:text-[#010D47]'
-                    }`}
-                  >
-                    {pill.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {dashFilteredFaculties.length === 0 ? (
-              <p className="py-8 text-center text-sm text-slate-500">
-                No faculty members match the current filter.
-              </p>
-            ) : (
-              <>
-                {/* Mobile Cards */}
-                <div className="md:hidden space-y-2.5">
-                  {dashFilteredFaculties.map((f) => {
-                    const rowCounts = getRowCounts(f)
-                    const isSaving = savingCountId === f.id
-                    return (
-                      <div key={f.id} className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3.5 space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-[11px] font-mono font-bold text-slate-500">
-                              No. {f.original_serial_number} • {f.faculty_code}
-                            </p>
-                            <Link
-                              to={`/admin/faculty/${f.id}`}
-                              className="text-sm font-bold text-[#010D47] hover:text-[#FF6600] break-words"
-                            >
-                              {f.name}
-                            </Link>
-                          </div>
-                          <span
-                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              f.status === 'Active'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-200 text-slate-700'
-                            }`}
-                          >
-                            {f.status}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-5 gap-1.5 text-center rounded-lg bg-white p-2 border border-slate-200 text-xs items-center">
-                          <div>
-                            <div className="text-[10px] text-slate-400">2P</div>
-                            <input
-                              type="number"
-                              min={0}
-                              max={999}
-                              value={rowCounts.two_p_teams}
-                              disabled={isSaving}
-                              onChange={(e) => handleCountDraftChange(f, 'two_p_teams', e.target.value)}
-                              onBlur={() => handleSaveRowCounts(f)}
-                              className="mt-0.5 w-full rounded border border-slate-300 py-0.5 text-center text-xs font-bold text-[#010D47]"
-                            />
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-400">3P</div>
-                            <input
-                              type="number"
-                              min={0}
-                              max={999}
-                              value={rowCounts.three_p_teams}
-                              disabled={isSaving}
-                              onChange={(e) => handleCountDraftChange(f, 'three_p_teams', e.target.value)}
-                              onBlur={() => handleSaveRowCounts(f)}
-                              className="mt-0.5 w-full rounded border border-slate-300 py-0.5 text-center text-xs font-bold text-[#010D47]"
-                            />
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-400">4P</div>
-                            <input
-                              type="number"
-                              min={0}
-                              max={999}
-                              value={rowCounts.four_p_teams}
-                              disabled={isSaving}
-                              onChange={(e) => handleCountDraftChange(f, 'four_p_teams', e.target.value)}
-                              onBlur={() => handleSaveRowCounts(f)}
-                              className="mt-0.5 w-full rounded border border-slate-300 py-0.5 text-center text-xs font-bold text-[#010D47]"
-                            />
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-400">Teams</div>
-                            <div className="font-extrabold text-[#010D47]">{rowCounts.total_teams}</div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-400">Students</div>
-                            <div className="font-extrabold text-[#FF6600]">{rowCounts.total_students}</div>
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          <Link to={`/admin/faculty/${f.id}`} className="btn-secondary py-1.5 px-3 text-xs">
-                            View Teams
-                          </Link>
-                          <button type="button" onClick={() => openEditFaculty(f)} className="btn-outline py-1.5 px-3 text-xs">
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setRemoveTarget(f)}
-                            className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            Remove
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                  <div className="rounded-xl border border-[#010D47]/20 bg-[#010D47] p-3 text-white flex items-center justify-between text-xs font-bold">
-                    <span>Grand total</span>
-                    <span>
-                      2P: {grandTotals.twoP} • 3P: {grandTotals.threeP} • 4P: {grandTotals.fourP} • Teams: {grandTotals.teams} • Students: {grandTotals.students}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Desktop Table */}
-                <div className="hidden md:block max-h-[540px] overflow-auto rounded-xl border border-slate-200">
-                  <table className="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
-                    <thead className="bg-[#010D47] text-white sticky top-0 z-10">
-                      <tr className="text-left text-xs font-bold uppercase tracking-wider">
-                        <th className="px-3 py-2.5">No.</th>
-                        <th className="px-3 py-2.5">Faculty name</th>
-                        <th className="px-3 py-2.5 text-center">2P</th>
-                        <th className="px-3 py-2.5 text-center">3P</th>
-                        <th className="px-3 py-2.5 text-center">4P</th>
-                        <th className="px-3 py-2.5 text-center">Teams</th>
-                        <th className="px-3 py-2.5 text-center">All Years</th>
-                        <th className="px-3 py-2.5 text-center">2nd Years</th>
-                        <th className="px-3 py-2.5 text-center">3rd Years</th>
-                        <th className="px-3 py-2.5 text-center">Students</th>
-                        <th className="px-3 py-2.5">Status</th>
-                        <th className="px-3 py-2.5 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 bg-white">
-                      {dashFilteredFaculties.map((f) => {
-                        const rowCounts = getRowCounts(f)
-                        const isSaving = savingCountId === f.id
-                        return (
-                          <tr key={f.id} className="hover:bg-slate-50/70">
-                            <td className="px-3 py-2.5 font-bold text-[#010D47]">
-                              {f.original_serial_number}
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <Link
-                                to={`/admin/faculty/${f.id}`}
-                                className="font-bold text-slate-900 hover:text-[#FF6600]"
-                              >
-                                {f.name}
-                              </Link>
-                              <div className="text-[11px] font-mono text-slate-400">
-                                {f.faculty_code}
-                                {f.email ? ` • ${f.email}` : ''}
-                              </div>
-                            </td>
-                            <td className="px-2 py-2 text-center">
-                              <input
-                                type="number"
-                                min={0}
-                                max={999}
-                                aria-label={`2P teams for ${f.name}`}
-                                value={rowCounts.two_p_teams}
-                                disabled={isSaving}
-                                onChange={(e) => handleCountDraftChange(f, 'two_p_teams', e.target.value)}
-                                onBlur={() => handleSaveRowCounts(f)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') e.currentTarget.blur()
-                                }}
-                                className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-xs font-bold text-[#010D47] focus:border-[#010D47] focus:outline-none"
-                              />
-                            </td>
-                            <td className="px-2 py-2 text-center">
-                              <input
-                                type="number"
-                                min={0}
-                                max={999}
-                                aria-label={`3P teams for ${f.name}`}
-                                value={rowCounts.three_p_teams}
-                                disabled={isSaving}
-                                onChange={(e) => handleCountDraftChange(f, 'three_p_teams', e.target.value)}
-                                onBlur={() => handleSaveRowCounts(f)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') e.currentTarget.blur()
-                                }}
-                                className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-xs font-bold text-[#010D47] focus:border-[#010D47] focus:outline-none"
-                              />
-                            </td>
-                            <td className="px-2 py-2 text-center">
-                              <input
-                                type="number"
-                                min={0}
-                                max={999}
-                                aria-label={`4P teams for ${f.name}`}
-                                value={rowCounts.four_p_teams}
-                                disabled={isSaving}
-                                onChange={(e) => handleCountDraftChange(f, 'four_p_teams', e.target.value)}
-                                onBlur={() => handleSaveRowCounts(f)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') e.currentTarget.blur()
-                                }}
-                                className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-xs font-bold text-[#010D47] focus:border-[#010D47] focus:outline-none"
-                              />
-                            </td>
-                            <td className="px-3 py-2.5 text-center font-extrabold text-[#010D47]">
-                              {rowCounts.total_teams}
-                            </td>
-                            <td className="px-3 py-2.5 text-center font-extrabold text-[#010D47]">
-                              {f.all_years_teams ?? rowCounts.total_teams}
-                            </td>
-                            <td className="px-3 py-2.5 text-center font-bold text-indigo-700">
-                              {f.second_year_teams ?? 0}
-                            </td>
-                            <td className="px-3 py-2.5 text-center font-bold text-amber-700">
-                              {f.third_year_teams ?? 0}
-                            </td>
-                            <td className="px-3 py-2.5 text-center font-extrabold text-[#FF6600]">
-                              {rowCounts.total_students}
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <div className="flex flex-col gap-1">
-                                <span
-                                  className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                                    f.availability_status === 'BLOCKED' || f.is_available === false
-                                      ? 'bg-[#FEE2E2] text-[#991B1B]'
-                                      : 'bg-[#DCFCE7] text-[#166534]'
-                                  }`}
-                                >
-                                  {f.availability_status || (f.is_available === false ? 'BLOCKED' : 'AVAILABLE')}
-                                </span>
-                                <span
-                                  className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                    f.status === 'Active'
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-slate-200 text-slate-700'
-                                  }`}
-                                >
-                                  {f.status}
-                                </span>
-                                <span
-                                  className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                    f.ii_year_final_accepted
-                                      ? 'bg-emerald-600 text-white'
-                                      : 'bg-slate-100 text-slate-600'
-                                  }`}
-                                >
-                                  25CSE: {f.ii_year_final_accepted ? 'Accepted' : 'Not Accepted'}
-                                </span>
-                                <span
-                                  className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                    f.iii_year_final_accepted
-                                      ? 'bg-emerald-600 text-white'
-                                      : 'bg-slate-100 text-slate-600'
-                                  }`}
-                                >
-                                  24CSE: {f.iii_year_final_accepted ? 'Accepted' : 'Not Accepted'}
-                                </span>
-                              </div>
-                            </td>
-                            <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5">
-                                <Link
-                                  to={`/admin/faculty/${f.id}`}
-                                  className="btn-secondary py-1 px-2.5 text-xs"
-                                >
-                                  <Eye className="h-3.5 w-3.5 text-[#00FFFF]" />
-                                  View
-                                </Link>
-                                <button
-                                  type="button"
-                                  onClick={() => openEditFaculty(f)}
-                                  className="btn-outline py-1 px-2 text-xs"
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setRemoveTarget(f)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700 hover:bg-red-100 transition cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                  Remove
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                    <tfoot className="bg-[#F5F7FC] border-t-2 border-[#010D47]/20 sticky bottom-0 font-extrabold text-[#010D47]">
-                      <tr>
-                        <td className="px-3 py-3" colSpan={2}>
-                          Grand total
-                        </td>
-                        <td className="px-3 py-3 text-center">{grandTotals.twoP}</td>
-                        <td className="px-3 py-3 text-center">{grandTotals.threeP}</td>
-                        <td className="px-3 py-3 text-center">{grandTotals.fourP}</td>
-                        <td className="px-3 py-3 text-center">{grandTotals.teams}</td>
-                        <td className="px-3 py-3 text-center text-[#FF6600]">
-                          {grandTotals.students}
-                        </td>
-                        <td colSpan={2} />
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              </>
-            )}
-          </div>
         </div>
       )}
 
