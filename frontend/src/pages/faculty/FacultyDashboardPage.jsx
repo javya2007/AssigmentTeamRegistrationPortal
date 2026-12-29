@@ -1999,6 +1999,20 @@ export default function FacultyDashboardPage() {
           </div>
         </div>
 
+        {profile && profile.is_eligible_for_selection === false && (
+          <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-[#FEE2E2] p-4 text-xs sm:text-sm text-[#991B1B]">
+            <Lock className="h-5 w-5 shrink-0 mt-0.5 text-[#DC2626]" />
+            <div>
+              <p className="font-extrabold uppercase tracking-wide">
+                FACULTY ALLOCATION CLOSED
+              </p>
+              <p className="mt-0.5 font-medium">
+                Final acceptance has been completed. Your profile is now marked as BLOCKED for new student team selections, while all existing allocated teams remain intact.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Approval Summary Cards */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[

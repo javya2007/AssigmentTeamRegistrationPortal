@@ -1051,6 +1051,8 @@ class FacultySummaryItem(BaseModel):
     ii_year_assigned_students: int = 0
     iii_year_assigned_students: int = 0
     is_eligible_for_selection: bool = True
+    is_available: bool = True
+    availability_status: str = "AVAILABLE"
     assisting_faculty_note: str | None = None
     expected_student_count: int = 0
     actual_student_count: int = 0
@@ -1956,6 +1958,8 @@ class AdminFacultyAnalyticsRow(BaseModel):
     approved_teams: int = 0
     rejected_teams: int = 0
     approval_percentage: float = 0.0
+    is_available: bool = True
+    availability_status: str = "AVAILABLE"
 
 
 class AdminProjectStatusBucket(BaseModel):

@@ -152,10 +152,22 @@ def test_complete_6_event_notification_lifecycle_with_mocked_sender():
         assert db.query(EmailLog).filter(EmailLog.notification_type == "REQUEST_WITHDRAWN").count() == 1
 
         # EVENT 5: Final acceptance for fac1 Second Year (25CSE001) -> queues 2 FINAL_STUDENT_ACCEPTANCE + 1 FINAL_FACULTY_ALLOCATION
+        # Before final acceptance, fac1 is AVAILABLE
+        assert fac1.is_eligible_for_selection is True
         final_accept_faculty_teams(db, acc1, academic_year="Second Year")
+        db.refresh(fac1)
+        # After FINAL ACCEPT, fac1 is immediately BLOCKED globally while existing teams remain intact
+        assert fac1.is_eligible_for_selection is False
         assert db.query(EmailLog).filter(EmailLog.notification_type == "FINAL_STUDENT_ACCEPTANCE").count() == 2
         assert db.query(EmailLog).filter(EmailLog.notification_type == "FINAL_FACULTY_ALLOCATION").count() == 1
         assert db.query(EmailLog).filter(EmailLog.notification_type == "FINAL_REJECTION").count() == 0
+
+        # Another team cannot select blocked fac1 (raises 409)
+        import pytest
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as exc_info:
+            select_student_faculty_guide(db, s3, fac1.id, meeting_confirmed=True)
+        assert exc_info.value.status_code == 409
 
         # Verify queue worker sends all pending jobs cleanly with mocked sender
         sent_messages = []

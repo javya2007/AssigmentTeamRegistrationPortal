@@ -1917,6 +1917,15 @@ export default function AdminFacultyPage() {
                           >
                             {f.status}
                           </span>
+                          <span
+                            className={`ml-1.5 inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                              f.availability_status === 'BLOCKED' || f.is_available === false
+                                ? 'bg-[#FEE2E2] text-[#991B1B]'
+                                : 'bg-[#DCFCE7] text-[#166534]'
+                            }`}
+                          >
+                            {f.availability_status || (f.is_available === false ? 'BLOCKED' : 'AVAILABLE')}
+                          </span>
                         </td>
                         <td className="px-3 py-3 text-right">
                           <div className="inline-flex items-center gap-1.5">

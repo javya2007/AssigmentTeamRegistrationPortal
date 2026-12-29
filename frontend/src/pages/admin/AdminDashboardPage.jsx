@@ -994,6 +994,7 @@ export default function AdminDashboardPage() {
                       <th className="px-3 py-2 text-center">Approved</th>
                       <th className="px-3 py-2 text-center">Rejected</th>
                       <th className="px-3 py-2 text-center">Approval %</th>
+                      <th className="px-3 py-2 text-center">Availability</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
@@ -1006,6 +1007,17 @@ export default function AdminDashboardPage() {
                         <td className="px-3 py-2 text-center text-emerald-700 font-bold">{r.approved_teams}</td>
                         <td className="px-3 py-2 text-center text-red-700 font-bold">{r.rejected_teams}</td>
                         <td className="px-3 py-2 text-center font-black text-[#010D47]">{r.approval_percentage}%</td>
+                        <td className="px-3 py-2 text-center">
+                          <span
+                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                              r.availability_status === 'BLOCKED' || r.is_available === false
+                                ? 'bg-[#FEE2E2] text-[#991B1B]'
+                                : 'bg-[#DCFCE7] text-[#166534]'
+                            }`}
+                          >
+                            {r.availability_status || (r.is_available === false ? 'BLOCKED' : 'AVAILABLE')}
+                          </span>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1021,6 +1033,7 @@ export default function AdminDashboardPage() {
                           ? Math.round((facultyAnalytics.approved_teams / facultyAnalytics.total_faculty_allocations) * 100)
                           : 0}%
                       </td>
+                      <td className="px-3 py-2.5 text-center text-slate-400">—</td>
                     </tr>
                   </tfoot>
                 </table>

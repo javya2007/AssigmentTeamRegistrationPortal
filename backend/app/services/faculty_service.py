@@ -569,6 +569,12 @@ def _serialize_faculty_summary(
         ii_year_capacity=fac.ii_year_capacity,
         iii_year_capacity=fac.iii_year_capacity,
         is_eligible_for_selection=bool(getattr(fac, "is_eligible_for_selection", True)),
+        is_available=bool(getattr(fac, "is_eligible_for_selection", True)) and fac.status == "Active",
+        availability_status=(
+            "AVAILABLE"
+            if (bool(getattr(fac, "is_eligible_for_selection", True)) and fac.status == "Active")
+            else "BLOCKED"
+        ),
         assisting_faculty_note=getattr(fac, "assisting_faculty_note", None),
         expected_student_count=(
             validation.expected_student_count
@@ -2912,6 +2918,7 @@ def final_accept_faculty_teams(
 
         fac.final_accepted_at = now
         fac.final_accepted_by = faculty_account.id
+        fac.is_eligible_for_selection = False
 
         yr_tag = f"{normalized_year} " if normalized_year else ""
         db.add(
