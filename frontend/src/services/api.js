@@ -533,9 +533,25 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  getAdminEmails: ({ status = '', team_id = '', search = '', page = 1, page_size = 25 } = {}) => {
+  previewEmailTemplate: (templateKey = 'FACULTY_REQUEST_RECEIVED') =>
+    request(`/api/admin/emails/template-preview?template_key=${encodeURIComponent(templateKey)}`),
+  getAdminEmails: ({
+    status = '',
+    notification_type = '',
+    recipient_role = '',
+    academic_year = '',
+    team_size = '',
+    team_id = '',
+    search = '',
+    page = 1,
+    page_size = 25,
+  } = {}) => {
     const params = new URLSearchParams()
     if (status) params.set('status', status)
+    if (notification_type) params.set('notification_type', notification_type)
+    if (recipient_role) params.set('recipient_role', recipient_role)
+    if (academic_year) params.set('academic_year', academic_year)
+    if (team_size) params.set('team_size', String(team_size))
     if (team_id) params.set('team_id', String(team_id))
     if (search) params.set('search', search)
     params.set('page', String(page))

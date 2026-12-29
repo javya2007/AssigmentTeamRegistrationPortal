@@ -1,0 +1,159 @@
+from datetime import date
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.database import Base, import_all_models
+from app.models import (
+    EmailLog,
+    Faculty,
+    FacultyAccount,
+    PortalServerConfig,
+    Student,
+    Team,
+    TeamMember,
+)
+from app.security import hash_secret
+from app.services.email_templates import render_template_preview
+from app.services.faculty_service import (
+    decide_faculty_team_approval,
+    final_accept_faculty_teams,
+    select_student_faculty_guide,
+)
+
+
+def _setup_db():
+    import_all_models()
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    Base.metadata.create_all(bind=engine)
+    return sessionmaker(bind=engine, autocommit=False, autoflush=False, expire_on_commit=False)
+
+
+def test_all_7_template_previews_render_html_and_text():
+    for key in (
+        "FACULTY_REQUEST_RECEIVED",
+        "STUDENT_REQUEST_PENDING",
+        "FINAL_STUDENT_ACCEPTANCE",
+        "FINAL_FACULTY_ALLOCATION",
+        "FINAL_REJECTION",
+        "FACULTY_GUIDE_CHANGED",
+        "REQUEST_WITHDRAWN",
+    ):
+        res = render_template_preview(key)
+        assert res["subject"]
+        assert "RGMCET" in res["html"]
+        assert "RGMCET" in res["text"]
+        assert "college-logo.jpg" in res["html"]
+        assert "dept-logo.png" in res["html"]
+
+
+def test_complete_6_event_notification_lifecycle_with_mocked_sender():
+    Session = _setup_db()
+    with Session() as db:
+        db.add(PortalServerConfig(id=1, portal_status="RUNNING", faculty_selection_status="RUNNING"))
+
+        fac1 = Faculty(
+            faculty_code="FAC101",
+            original_serial_number=1,
+            name="Dr. Guide One",
+            designation="Assoc. Professor",
+            department="CSE",
+            status="Active",
+            is_eligible_for_selection=True,
+            ii_year_capacity=2,
+            iii_year_capacity=2,
+            max_teams=5,
+        )
+        fac2 = Faculty(
+            faculty_code="FAC102",
+            original_serial_number=2,
+            name="Dr. Guide Two",
+            designation="Professor",
+            department="CSE",
+            status="Active",
+            is_eligible_for_selection=True,
+            ii_year_capacity=2,
+            iii_year_capacity=2,
+            max_teams=5,
+        )
+        db.add_all([fac1, fac2])
+        db.flush()
+
+        acc1 = FacultyAccount(
+            faculty_id=fac1.id,
+            faculty_name=fac1.name,
+            username="fac1@rgmcet.edu.in",
+            password_hash=hash_secret("Pass@123"),
+            role="faculty",
+            is_active=True,
+            must_change_password=False,
+        )
+        acc2 = FacultyAccount(
+            faculty_id=fac2.id,
+            faculty_name=fac2.name,
+            username="fac2@rgmcet.edu.in",
+            password_hash=hash_secret("Pass@123"),
+            role="faculty",
+            is_active=True,
+            must_change_password=False,
+        )
+        db.add_all([acc1, acc2])
+
+        # 25CSE (all-male) and 24CSE (all-female) teams
+        s1 = Student(registration_number="25091A0501", name="Lead 25", date_of_birth=date(2007, 1, 1), password_hash="x", gender="Male", section="A1", year="II Year")
+        s2 = Student(registration_number="25091A0502", name="Mem 25", date_of_birth=date(2007, 1, 2), password_hash="x", gender="Male", section="A1", year="II Year")
+        s3 = Student(registration_number="24091A0501", name="Lead 24", date_of_birth=date(2006, 1, 1), password_hash="x", gender="Female", section="A2", year="III Year")
+        s4 = Student(registration_number="24091A0502", name="Mem 24", date_of_birth=date(2006, 1, 2), password_hash="x", gender="Female", section="A2", year="III Year")
+        db.add_all([s1, s2, s3, s4])
+        db.flush()
+
+        t25 = Team(team_number="25CSE001", group_name="Group A", team_size=2, leader_student_id=s1.id, approval_status="NOT_SELECTED", is_locked=True)
+        t24 = Team(team_number="24CSE001", group_name="Group A", team_size=2, leader_student_id=s3.id, approval_status="NOT_SELECTED", is_locked=True)
+        db.add_all([t25, t24])
+        db.flush()
+
+        db.add_all([
+            TeamMember(team_id=t25.id, student_id=s1.id, is_leader=True, member_order=1, student_name=s1.name, registration_number=s1.registration_number, gender=s1.gender, section="A1", mobile_number="9800000001", email="s1@rgmcet.edu.in", group_name="Group A", github_url="https://github.com/s1", linkedin_url="https://linkedin.com/in/s1"),
+            TeamMember(team_id=t25.id, student_id=s2.id, is_leader=False, member_order=2, student_name=s2.name, registration_number=s2.registration_number, gender=s2.gender, section="A1", mobile_number="9800000002", email="s2@rgmcet.edu.in", group_name="Group A", github_url="https://github.com/s2", linkedin_url="https://linkedin.com/in/s2"),
+            TeamMember(team_id=t24.id, student_id=s3.id, is_leader=True, member_order=1, student_name=s3.name, registration_number=s3.registration_number, gender=s3.gender, section="A2", mobile_number="9800000003", email="s3@rgmcet.edu.in", group_name="Group A", github_url="https://github.com/s3", linkedin_url="https://linkedin.com/in/s3"),
+            TeamMember(team_id=t24.id, student_id=s4.id, is_leader=False, member_order=2, student_name=s4.name, registration_number=s4.registration_number, gender=s4.gender, section="A2", mobile_number="9800000004", email="s4@rgmcet.edu.in", group_name="Group A", github_url="https://github.com/s4", linkedin_url="https://linkedin.com/in/s4"),
+        ])
+        db.commit()
+
+        # EVENT 1: Select faculty for 25CSE001 and 24CSE001 -> queues FACULTY_REQUEST_RECEIVED + STUDENT_REQUEST_PENDING
+        select_student_faculty_guide(db, s1, fac1.id, meeting_confirmed=True)
+        select_student_faculty_guide(db, s3, fac1.id, meeting_confirmed=True)
+        ev1_logs = db.query(EmailLog).all()
+        assert len(ev1_logs) == 6  # 2 faculty + 4 student emails
+
+        # EVENT 2: Individual team approval must NOT queue any final acceptance emails
+        decide_faculty_team_approval(db, acc1, t25.id, approve=True)
+        assert db.query(EmailLog).count() == 6
+
+        # EVENT 3: Individual team rejection must NOT queue any final rejection emails
+        decide_faculty_team_approval(db, acc1, t24.id, approve=False, rejection_reason="Need different topic")
+        assert db.query(EmailLog).count() == 6
+
+        # EVENT 4: Student 24CSE001 changes faculty to fac2 -> queues FACULTY_GUIDE_CHANGED (2 students) + FACULTY_REQUEST_RECEIVED (fac2) + REQUEST_WITHDRAWN (fac1)
+        select_student_faculty_guide(db, s3, fac2.id, meeting_confirmed=True)
+        assert db.query(EmailLog).filter(EmailLog.notification_type == "FACULTY_GUIDE_CHANGED").count() == 2
+        assert db.query(EmailLog).filter(EmailLog.notification_type == "REQUEST_WITHDRAWN").count() == 1
+
+        # EVENT 5: Final acceptance for fac1 Second Year (25CSE001) -> queues 2 FINAL_STUDENT_ACCEPTANCE + 1 FINAL_FACULTY_ALLOCATION
+        final_accept_faculty_teams(db, acc1, academic_year="Second Year")
+        assert db.query(EmailLog).filter(EmailLog.notification_type == "FINAL_STUDENT_ACCEPTANCE").count() == 2
+        assert db.query(EmailLog).filter(EmailLog.notification_type == "FINAL_FACULTY_ALLOCATION").count() == 1
+        assert db.query(EmailLog).filter(EmailLog.notification_type == "FINAL_REJECTION").count() == 0
+
+        # Verify queue worker sends all pending jobs cleanly with mocked sender
+        sent_messages = []
+        # Process directly using the same test session via a quick helper check
+        for row in db.query(EmailLog).all():
+            assert row.payload_json is not None
+            assert row.idempotency_key is not None

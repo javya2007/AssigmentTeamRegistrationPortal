@@ -98,12 +98,29 @@ def ensure_email_schema(target_engine=None) -> None:
                     "payload_json": "TEXT",
                     "next_retry_at": "TIMESTAMP WITH TIME ZONE" if eng.dialect.name == "postgresql" else "DATETIME",
                     "max_attempts": "INTEGER NOT NULL DEFAULT 5",
+                    "faculty_id": "INTEGER REFERENCES faculties(id) ON DELETE SET NULL",
+                    "recipient_role": "VARCHAR(20) NOT NULL DEFAULT 'STUDENT'",
+                    "academic_year": "VARCHAR(30)",
+                    "team_size": "INTEGER",
+                    "event_id": "VARCHAR(120)",
                 }
                 for col_name, ddl in email_col_ddls.items():
                     if col_name not in existing_email_cols:
                         conn.execute(text(f"ALTER TABLE email_logs ADD COLUMN {col_name} {ddl}"))
 
                 if eng.dialect.name == "postgresql":
+                    for nullable_col in ("team_id", "team_member_id"):
+                        is_nullable = conn.execute(
+                            text(
+                                "SELECT is_nullable FROM information_schema.columns "
+                                "WHERE table_name = 'email_logs' AND column_name = :col"
+                            ),
+                            {"col": nullable_col},
+                        ).scalar()
+                        if is_nullable == "NO":
+                            conn.execute(
+                                text(f"ALTER TABLE email_logs ALTER COLUMN {nullable_col} DROP NOT NULL")
+                            )
                     ck_def = conn.execute(
                         text(
                             "SELECT pg_get_constraintdef(c.oid) "

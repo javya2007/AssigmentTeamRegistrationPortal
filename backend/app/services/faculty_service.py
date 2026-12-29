@@ -2185,6 +2185,26 @@ def select_student_faculty_guide(
             changed_by=student.registration_number,
         )
     )
+    previous_fac_obj = (
+        db.query(Faculty).filter(Faculty.id == previous_faculty_id).first()
+        if previous_faculty_id and previous_faculty_id != fac.id
+        else None
+    )
+    queued_jobs = []
+    try:
+        from app.services.email_service import enqueue_faculty_request_notifications
+
+        queued_jobs = enqueue_faculty_request_notifications(
+            db,
+            team=locked_team,
+            faculty=fac,
+            academic_year="Second Year" if academic_year == "II Year" else "Third Year",
+            previous_faculty=previous_fac_obj,
+            submitted_at=now,
+        )
+    except Exception:
+        pass
+
     try:
         db.commit()
     except IntegrityError as exc:
@@ -2196,6 +2216,17 @@ def select_student_faculty_guide(
 
     db.refresh(alloc)
     _invalidate_faculty_caches()
+    if queued_jobs:
+        try:
+            from app.services.email_service import (
+                _parse_bool_env,
+                _trigger_background_email_queue,
+            )
+
+            if _parse_bool_env("EMAIL_AUTO_SEND_ENABLED", settings.EMAIL_AUTO_SEND_ENABLED):
+                _trigger_background_email_queue()
+        except Exception:
+            pass
 
     return StudentFacultyGuideSelectResponse(
         ok=True,
@@ -2839,25 +2870,33 @@ def final_accept_faculty_teams(
             act_cnt = validation.actual_student_count
 
         now = datetime.now(timezone.utc)
-        approved_candidates = (
+        scope_candidates = (
             db.query(Team)
-            .options(joinedload(Team.leader))
-            .filter(Team.id.in_(team_ids), Team.approval_status == "APPROVED")
+            .options(joinedload(Team.leader), joinedload(Team.members))
+            .filter(Team.id.in_(team_ids), Team.approval_status.in_(("APPROVED", "REJECTED")))
             .all()
         )
         approved_teams: list[Team] = []
-        for t in approved_candidates:
-            if normalized_year is not None:
-                yr_label, is_known_yr, _ = resolve_team_academic_year(t.team_number)
-                if not is_known_yr:
-                    yr_label = (
-                        "Second Year"
-                        if _resolve_academic_year_label(t.leader, t) == "II Year"
-                        else "Third Year"
-                    )
-                if yr_label != normalized_year:
-                    continue
-            approved_teams.append(t)
+        rejected_teams: list[Team] = []
+
+        def _resolve_yr(t_obj: Team) -> str:
+            yr_label, is_known_yr, _ = resolve_team_academic_year(t_obj.team_number)
+            if not is_known_yr:
+                yr_label = (
+                    "Second Year"
+                    if _resolve_academic_year_label(t_obj.leader, t_obj) == "II Year"
+                    else "Third Year"
+                )
+            return yr_label
+
+        for t in scope_candidates:
+            yr_label = _resolve_yr(t)
+            if normalized_year is not None and yr_label != normalized_year:
+                continue
+            if (t.approval_status or "").upper() == "APPROVED":
+                approved_teams.append(t)
+            elif (t.approval_status or "").upper() == "REJECTED":
+                rejected_teams.append(t)
 
         for t in approved_teams:
             t.is_final_accepted = True
@@ -2881,8 +2920,35 @@ def final_accept_faculty_teams(
                 ),
             )
         )
+        final_queued = []
+        try:
+            from app.services.email_service import enqueue_final_acceptance_notifications
+
+            final_queued = enqueue_final_acceptance_notifications(
+                db,
+                faculty=fac,
+                approved_teams=approved_teams,
+                rejected_teams=rejected_teams,
+                finalization_scope=normalized_year or "Second Year & Third Year",
+                final_accepted_at=now,
+                year_resolver=_resolve_yr,
+            )
+        except Exception:
+            pass
+
         db.commit()
         _invalidate_faculty_caches()
+        if final_queued:
+            try:
+                from app.services.email_service import (
+                    _parse_bool_env,
+                    _trigger_background_email_queue,
+                )
+
+                if _parse_bool_env("EMAIL_AUTO_SEND_ENABLED", settings.EMAIL_AUTO_SEND_ENABLED):
+                    _trigger_background_email_queue()
+            except Exception:
+                pass
     except HTTPException:
         db.rollback()
         raise
@@ -3056,17 +3122,7 @@ def decide_faculty_team_approval(
     db.refresh(locked_team)
     _invalidate_faculty_caches()
 
-    try:
-        from app.services.email_service import dispatch_team_approval_emails_background
-
-        dispatch_team_approval_emails_background(
-            locked_team.id,
-            faculty_account.faculty_name,
-            locked_team.approval_status,
-            locked_team.rejection_reason,
-        )
-    except Exception:
-        pass
+    # Individual team approval/rejection must NOT send final acceptance or final rejection emails.
 
     return TeamApprovalDecisionResponse(
         ok=True,

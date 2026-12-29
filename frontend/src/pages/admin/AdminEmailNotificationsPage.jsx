@@ -35,6 +35,14 @@ export default function AdminEmailNotificationsPage() {
   const [notice, setNotice] = useState('')
 
   const [statusFilter, setStatusFilter] = useState('')
+  const [notificationTypeFilter, setNotificationTypeFilter] = useState('')
+  const [recipientRoleFilter, setRecipientRoleFilter] = useState('')
+  const [academicYearFilter, setAcademicYearFilter] = useState('')
+  const [teamSizeFilter, setTeamSizeFilter] = useState('')
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const [previewKey, setPreviewKey] = useState('FACULTY_REQUEST_RECEIVED')
+  const [previewData, setPreviewData] = useState(null)
+  const [loadingPreviewData, setLoadingPreviewData] = useState(false)
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -77,6 +85,10 @@ export default function AdminEmailNotificationsPage() {
       const [ov, cfg] = await Promise.all([
         api.getAdminEmails({
           status: statusFilter,
+          notification_type: notificationTypeFilter,
+          recipient_role: recipientRoleFilter,
+          academic_year: academicYearFilter,
+          team_size: teamSizeFilter,
           search: debouncedSearch.trim(),
           page,
           page_size: 25,
@@ -90,7 +102,21 @@ export default function AdminEmailNotificationsPage() {
     } finally {
       setLoading(false)
     }
-  }, [statusFilter, debouncedSearch, page])
+  }, [statusFilter, notificationTypeFilter, recipientRoleFilter, academicYearFilter, teamSizeFilter, debouncedSearch, page])
+
+  const loadTemplatePreview = async (key = previewKey) => {
+    setPreviewKey(key)
+    setPreviewOpen(true)
+    setLoadingPreviewData(true)
+    try {
+      const res = await api.previewEmailTemplate(key)
+      setPreviewData(res)
+    } catch (err) {
+      setError(err.message || 'Failed to load template preview.')
+    } finally {
+      setLoadingPreviewData(false)
+    }
+  }
 
   useEffect(() => {
     loadData()
@@ -304,6 +330,14 @@ export default function AdminEmailNotificationsPage() {
           >
             <ShieldCheck className="h-4 w-4 text-[#010D47]" />
             {verifyingConfig ? 'Verifying...' : 'Verify Configuration'}
+          </button>
+          <button
+            type="button"
+            onClick={() => loadTemplatePreview('FACULTY_REQUEST_RECEIVED')}
+            className="btn-outline py-2.5 px-4 text-xs sm:text-sm"
+          >
+            <Eye className="h-4 w-4 text-[#010D47]" />
+            Preview Templates
           </button>
           <button
             type="button"
@@ -528,6 +562,65 @@ export default function AdminEmailNotificationsPage() {
 
           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             <select
+              value={notificationTypeFilter}
+              onChange={(e) => {
+                setNotificationTypeFilter(e.target.value)
+                setPage(1)
+              }}
+              className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs text-[#010D47] bg-white"
+            >
+              <option value="">All Notification Types</option>
+              <option value="FACULTY_REQUEST_RECEIVED">Faculty Request Received</option>
+              <option value="STUDENT_REQUEST_PENDING">Student Request Pending</option>
+              <option value="FINAL_STUDENT_ACCEPTANCE">Final Student Acceptance</option>
+              <option value="FINAL_FACULTY_ALLOCATION">Final Faculty Allocation</option>
+              <option value="FINAL_REJECTION">Final Rejection</option>
+              <option value="FACULTY_GUIDE_CHANGED">Faculty Guide Changed</option>
+              <option value="REQUEST_WITHDRAWN">Request Withdrawn</option>
+              <option value="TEAM_REGISTRATION">Team Registration</option>
+            </select>
+
+            <select
+              value={recipientRoleFilter}
+              onChange={(e) => {
+                setRecipientRoleFilter(e.target.value)
+                setPage(1)
+              }}
+              className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs text-[#010D47] bg-white"
+            >
+              <option value="">All Recipients</option>
+              <option value="STUDENT">Students Only</option>
+              <option value="FACULTY">Faculty Only</option>
+            </select>
+
+            <select
+              value={academicYearFilter}
+              onChange={(e) => {
+                setAcademicYearFilter(e.target.value)
+                setPage(1)
+              }}
+              className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs text-[#010D47] bg-white"
+            >
+              <option value="">All Academic Years</option>
+              <option value="Second Year">Second Year (25CSE)</option>
+              <option value="Third Year">Third Year (24CSE)</option>
+            </select>
+
+            <select
+              value={teamSizeFilter}
+              onChange={(e) => {
+                setTeamSizeFilter(e.target.value)
+                setPage(1)
+              }}
+              className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs text-[#010D47] bg-white"
+            >
+              <option value="">All Sizes</option>
+              <option value="2">2 Members</option>
+              <option value="3">3 Members</option>
+              <option value="4">4 Members</option>
+            </select>
+
+            <select
               value={batchLimit}
               onChange={(e) => setBatchLimit(e.target.value)}
               className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs text-[#010D47] bg-white"
@@ -576,10 +669,13 @@ export default function AdminEmailNotificationsPage() {
                 {logs.map((log) => (
                   <tr key={log.id} className="hover:bg-slate-50/70">
                     <td className="px-3 py-2.5 font-mono font-bold text-[#010D47]">
-                      {log.team_number || `#${log.team_id}`}
+                      {log.team_number || (log.team_id ? `#${log.team_id}` : 'Consolidated')}
                     </td>
-                    <td className="px-3 py-2.5 font-semibold text-[#010D47]">
-                      {log.recipient_name}
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold text-[#010D47]">{log.recipient_name}</div>
+                      <div className="text-[10px] font-bold uppercase text-slate-400">
+                        {log.recipient_role || 'STUDENT'} • {log.notification_type}
+                      </div>
                     </td>
                     <td className="px-3 py-2.5 font-mono text-xs text-slate-600">
                       {log.recipient_email}
@@ -590,25 +686,25 @@ export default function AdminEmailNotificationsPage() {
                       </span>
                     </td>
                     <td className="px-3 py-2.5">
-                      {log.status === 'DELIVERED' || log.status === 'SENT' ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                      {log.status === 'DELIVERED' || log.status === 'SENT' || log.status === 'ACCEPTED' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] border border-[#16A34A]/40 px-2.5 py-0.5 text-[11px] font-bold text-[#166534]">
                           <CheckCircle2 className="h-3 w-3" />
-                          {log.status}
-                        </span>
-                      ) : log.status === 'ACCEPTED' ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
-                          <CheckCircle2 className="h-3 w-3" />
-                          ACCEPTED
+                          {log.status === 'ACCEPTED' ? 'PROVIDER ACCEPTED' : 'EMAIL SENT'}
                         </span>
                       ) : log.status === 'FAILED' ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-800">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FEE2E2] border border-[#DC2626]/40 px-2.5 py-0.5 text-[11px] font-bold text-[#991B1B]">
                           <XCircle className="h-3 w-3" />
-                          FAILED
+                          EMAIL FAILED
+                        </span>
+                      ) : log.status === 'SENDING' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#DBEAFE] border border-[#2563EB]/40 px-2.5 py-0.5 text-[11px] font-bold text-[#1E40AF]">
+                          <RefreshCw className="h-3 w-3 animate-spin" />
+                          PROCESSING
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#CFFAFE] border border-[#0891B2]/40 px-2.5 py-0.5 text-[11px] font-bold text-[#155E75]">
                           <Clock className="h-3 w-3" />
-                          {log.status}
+                          EMAIL QUEUED
                         </span>
                       )}
                     </td>
@@ -796,6 +892,74 @@ export default function AdminEmailNotificationsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* E. Email Template Preview Modal */}
+      {previewOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#010D47]/60 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl bg-white shadow-2xl border border-[#00FFFF]/30">
+            <div className="flex items-center justify-between bg-[#010D47] px-6 py-4 text-white">
+              <div className="flex items-center gap-2.5">
+                <Eye className="h-5 w-5 text-[#00FFFF]" />
+                <h2 className="text-base sm:text-lg font-bold">
+                  Email Template Preview
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(false)}
+                className="rounded-lg p-1 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {[
+                  { key: 'FACULTY_REQUEST_RECEIVED', label: '1. Faculty Request' },
+                  { key: 'STUDENT_REQUEST_PENDING', label: '2. Student Pending' },
+                  { key: 'FINAL_STUDENT_ACCEPTANCE', label: '3. Student Final Accept' },
+                  { key: 'FINAL_FACULTY_ALLOCATION', label: '4. Faculty Final Alloc' },
+                  { key: 'FINAL_REJECTION', label: '5. Final Rejection' },
+                  { key: 'FACULTY_GUIDE_CHANGED', label: '6a. Guide Changed' },
+                  { key: 'REQUEST_WITHDRAWN', label: '6b. Request Withdrawn' },
+                ].map((tpl) => (
+                  <button
+                    key={tpl.key}
+                    type="button"
+                    onClick={() => loadTemplatePreview(tpl.key)}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                      previewKey === tpl.key
+                        ? 'bg-[#010D47] text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
+              {loadingPreviewData ? (
+                <TableSkeleton rows={4} cols={2} />
+              ) : previewData ? (
+                <div className="space-y-3">
+                  <div className="rounded-xl bg-[#F5F7FC] px-4 py-2.5 text-xs">
+                    <span className="font-bold text-slate-500">Subject: </span>
+                    <span className="font-bold text-[#010D47]">{previewData.subject}</span>
+                  </div>
+                  <iframe
+                    title="Email Template Preview"
+                    srcDoc={previewData.html}
+                    className="w-full h-[420px] rounded-xl border border-slate-200 bg-white"
+                  />
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       )}

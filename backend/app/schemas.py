@@ -437,15 +437,19 @@ class TermsAcceptanceResponse(BaseModel):
 
 class EmailLogItem(BaseModel):
     id: int
-    team_id: int
+    team_id: int | None = None
     team_number: str | None = None
-    team_member_id: int
+    team_member_id: int | None = None
+    faculty_id: int | None = None
+    recipient_role: str = "STUDENT"
+    academic_year: str | None = None
+    team_size: int | None = None
     notification_type: str = "TEAM_REGISTRATION"
     approval_decision: str | None = None
     recipient_name: str
     recipient_email: str
     subject: str
-    primary_provider: str = "RESEND"
+    primary_provider: str = "GMAIL_API"
     fallback_provider: str | None = None
     provider_used: str | None = None
     provider_message_id: str | None = None

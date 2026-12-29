@@ -2246,14 +2246,14 @@ def process_pending_email_queue(
 
                 if send_fn is not None:
                     send_fn(msg)
-                    provider_msg_id = None
+                    _prov, provider_msg_id = "GMAIL_API", None
                 else:
-                    provider_msg_id = _dispatch_via_resend(msg, eff)
+                    _prov, provider_msg_id = _dispatch_via_resend(msg, eff)
 
                 row.attempts += 1
-                row.provider_used = "RESEND"
+                row.provider_used = _prov or "GMAIL_API"
                 if provider_msg_id:
-                    row.provider_message_id = provider_msg_id
+                    row.provider_message_id = str(provider_msg_id)[:120]
                 row.status = "SENT"
                 row.sent_at = datetime.now(timezone.utc)
                 row.error_message = None
@@ -2435,3 +2435,367 @@ def dispatch_project_title_review_emails_background(
             db.close()
 
     _EMAIL_EXECUTOR.submit(_worker)
+
+
+def _resolve_faculty_email(db: Session, faculty) -> str:
+    """Resolve a valid email address for a Faculty record, checking Faculty.email and FacultyAccount.username."""
+    from app.models import FacultyAccount
+
+    direct = (getattr(faculty, "email", None) or "").strip().lower()
+    if VALID_EMAIL_RE.match(direct):
+        return direct
+    acc = (
+        db.query(FacultyAccount.username)
+        .filter(FacultyAccount.faculty_id == faculty.id)
+        .first()
+    )
+    if acc and acc[0]:
+        candidate = str(acc[0]).strip().lower()
+        if VALID_EMAIL_RE.match(candidate):
+            return candidate
+    return ""
+
+
+def _team_members_template_rows(team: Team) -> list[dict]:
+    return [
+        {
+            "registration_number": m.registration_number,
+            "student_name": m.student_name,
+            "section": m.section,
+        }
+        for m in sorted(team.members, key=lambda item: item.member_order)
+    ]
+
+
+def _enqueue_outbox_job(
+    db: Session,
+    *,
+    idempotency_key: str,
+    notification_type: str,
+    recipient_role: str,
+    recipient_name: str,
+    recipient_email: str,
+    subject: str,
+    text_body: str,
+    html_body: str,
+    team_id: int | None = None,
+    team_member_id: int | None = None,
+    student_id: int | None = None,
+    faculty_id: int | None = None,
+    academic_year: str | None = None,
+    team_size: int | None = None,
+    event_id: str | None = None,
+    approval_decision: str | None = None,
+) -> EmailLog | None:
+    addr = (recipient_email or "").strip().lower()
+    if not VALID_EMAIL_RE.match(addr):
+        return None
+    existing = (
+        db.query(EmailLog)
+        .filter(EmailLog.idempotency_key == idempotency_key)
+        .first()
+    )
+    if existing is not None:
+        return existing
+
+    log = EmailLog(
+        team_id=team_id,
+        team_member_id=team_member_id,
+        student_id=student_id,
+        faculty_id=faculty_id,
+        recipient_role=recipient_role,
+        academic_year=academic_year,
+        team_size=team_size,
+        event_id=event_id,
+        notification_type=notification_type,
+        approval_decision=approval_decision,
+        idempotency_key=idempotency_key,
+        recipient_name=(recipient_name or "")[:150] or addr[:150],
+        recipient_email=addr[:255],
+        subject=(subject or "")[:255],
+        payload_json=json.dumps({"subject": subject, "text": text_body, "html": html_body}),
+        primary_provider="GMAIL_API",
+        fallback_provider=None,
+        status="PENDING",
+        attempts=0,
+        max_attempts=max(1, int(settings.EMAIL_MAX_RETRIES or 5)),
+    )
+    db.add(log)
+    return log
+
+
+def enqueue_faculty_request_notifications(
+    db: Session,
+    *,
+    team: Team,
+    faculty,
+    academic_year: str,
+    previous_faculty=None,
+    submitted_at: datetime | None = None,
+) -> list[EmailLog]:
+    """Persist Event 1 (New Request) or Event 4 (Guide Changed) EmailLog jobs inside the active DB transaction."""
+    from app.services.email_templates import (
+        build_faculty_guide_changed_student_email,
+        build_faculty_request_received_email,
+        build_faculty_request_withdrawn_email,
+        build_student_request_pending_email,
+    )
+
+    alloc_ver = int(getattr(team, "allocation_version", 1) or 1)
+    members_sorted = sorted(team.members, key=lambda m: m.member_order)
+    leader = next((m for m in members_sorted if m.is_leader), members_sorted[0] if members_sorted else None)
+    leader_name = leader.student_name if leader else "Team Leader"
+    members_rows = _team_members_template_rows(team)
+    is_change = previous_faculty is not None and previous_faculty.id != faculty.id
+    event_id = f"faculty_req:team:{team.id}:ver:{alloc_ver}:fac:{faculty.id}"
+    queued: list[EmailLog] = []
+
+    fac_email = _resolve_faculty_email(db, faculty)
+    if fac_email:
+        subj, txt, htm = build_faculty_request_received_email(
+            faculty_name=faculty.name,
+            team_number=team.team_number,
+            academic_year=academic_year,
+            leader_name=leader_name,
+            team_size=team.team_size,
+            submitted_at=submitted_at,
+            members=members_rows,
+        )
+        job = _enqueue_outbox_job(
+            db,
+            idempotency_key=f"FACULTY_REQUEST_RECEIVED:team:{team.id}:ver:{alloc_ver}:fac:{faculty.id}",
+            notification_type="FACULTY_REQUEST_RECEIVED",
+            recipient_role="FACULTY",
+            recipient_name=faculty.name,
+            recipient_email=fac_email,
+            subject=subj,
+            text_body=txt,
+            html_body=htm,
+            team_id=team.id,
+            faculty_id=faculty.id,
+            academic_year=academic_year,
+            team_size=team.team_size,
+            event_id=event_id,
+            approval_decision="PENDING",
+        )
+        if job is not None:
+            queued.append(job)
+
+    for member in members_sorted:
+        addr = _resolve_member_email(member)
+        if not VALID_EMAIL_RE.match(addr):
+            continue
+        if is_change:
+            subj, txt, htm = build_faculty_guide_changed_student_email(
+                student_name=member.student_name,
+                team_number=team.team_number,
+                previous_faculty_name=previous_faculty.name,
+                new_faculty_name=faculty.name,
+                updated_at=submitted_at,
+            )
+            ntype = "FACULTY_GUIDE_CHANGED"
+        else:
+            subj, txt, htm = build_student_request_pending_email(
+                student_name=member.student_name,
+                team_number=team.team_number,
+                academic_year=academic_year,
+                leader_name=leader_name,
+                team_size=team.team_size,
+                faculty_name=faculty.name,
+                faculty_designation=getattr(faculty, "designation", None) or "Faculty",
+                submitted_at=submitted_at,
+            )
+            ntype = "STUDENT_REQUEST_PENDING"
+        job = _enqueue_outbox_job(
+            db,
+            idempotency_key=f"{ntype}:team:{team.id}:ver:{alloc_ver}:member:{member.id}",
+            notification_type=ntype,
+            recipient_role="STUDENT",
+            recipient_name=member.student_name,
+            recipient_email=addr,
+            subject=subj,
+            text_body=txt,
+            html_body=htm,
+            team_id=team.id,
+            team_member_id=member.id,
+            student_id=member.student_id,
+            faculty_id=faculty.id,
+            academic_year=academic_year,
+            team_size=team.team_size,
+            event_id=event_id,
+            approval_decision="PENDING",
+        )
+        if job is not None:
+            queued.append(job)
+
+    if is_change:
+        prev_email = _resolve_faculty_email(db, previous_faculty)
+        if prev_email:
+            subj, txt, htm = build_faculty_request_withdrawn_email(
+                faculty_name=previous_faculty.name,
+                team_number=team.team_number,
+                academic_year=academic_year,
+                updated_at=submitted_at,
+            )
+            job = _enqueue_outbox_job(
+                db,
+                idempotency_key=f"REQUEST_WITHDRAWN:team:{team.id}:ver:{alloc_ver}:prev:{previous_faculty.id}",
+                notification_type="REQUEST_WITHDRAWN",
+                recipient_role="FACULTY",
+                recipient_name=previous_faculty.name,
+                recipient_email=prev_email,
+                subject=subj,
+                text_body=txt,
+                html_body=htm,
+                team_id=team.id,
+                faculty_id=previous_faculty.id,
+                academic_year=academic_year,
+                team_size=team.team_size,
+                event_id=event_id,
+                approval_decision="WITHDRAWN",
+            )
+            if job is not None:
+                queued.append(job)
+
+    return queued
+
+
+def enqueue_final_acceptance_notifications(
+    db: Session,
+    *,
+    faculty,
+    approved_teams: list[Team],
+    rejected_teams: list[Team],
+    finalization_scope: str,
+    final_accepted_at: datetime | None = None,
+    year_resolver=None,
+) -> list[EmailLog]:
+    """Persist Event 5 (Student Final Acceptance + Consolidated Faculty Allocation) & Event 6 (Final Rejection)."""
+    from app.services.email_templates import (
+        build_faculty_final_allocation_email,
+        build_final_rejection_email,
+        build_student_final_acceptance_email,
+    )
+
+    queued: list[EmailLog] = []
+    scope_slug = re.sub(r"[^a-z0-9]+", "_", finalization_scope.lower()).strip("_") or "all"
+    event_id = f"final_accept:fac:{faculty.id}:scope:{scope_slug}"
+
+    faculty_team_rows: list[dict] = []
+    for team in approved_teams:
+        alloc_ver = int(getattr(team, "allocation_version", 1) or 1)
+        members_sorted = sorted(team.members, key=lambda m: m.member_order)
+        leader = next((m for m in members_sorted if m.is_leader), members_sorted[0] if members_sorted else None)
+        leader_name = leader.student_name if leader else "Team Leader"
+        yr_label = year_resolver(team) if year_resolver else "All Years"
+        faculty_team_rows.append(
+            {
+                "team_number": team.team_number,
+                "academic_year": yr_label,
+                "leader_name": leader_name,
+                "team_size": team.team_size,
+            }
+        )
+        members_rows = _team_members_template_rows(team)
+        for member in members_sorted:
+            addr = _resolve_member_email(member)
+            if not VALID_EMAIL_RE.match(addr):
+                continue
+            subj, txt, htm = build_student_final_acceptance_email(
+                student_name=member.student_name,
+                team_number=team.team_number,
+                academic_year=yr_label,
+                leader_name=leader_name,
+                team_size=team.team_size,
+                faculty_name=faculty.name,
+                faculty_designation=getattr(faculty, "designation", None) or "Faculty",
+                final_accepted_at=final_accepted_at,
+                members=members_rows,
+            )
+            job = _enqueue_outbox_job(
+                db,
+                idempotency_key=f"FINAL_STUDENT_ACCEPTANCE:team:{team.id}:ver:{alloc_ver}:member:{member.id}",
+                notification_type="FINAL_STUDENT_ACCEPTANCE",
+                recipient_role="STUDENT",
+                recipient_name=member.student_name,
+                recipient_email=addr,
+                subject=subj,
+                text_body=txt,
+                html_body=htm,
+                team_id=team.id,
+                team_member_id=member.id,
+                student_id=member.student_id,
+                faculty_id=faculty.id,
+                academic_year=yr_label,
+                team_size=team.team_size,
+                event_id=event_id,
+                approval_decision="APPROVED",
+            )
+            if job is not None:
+                queued.append(job)
+
+    fac_email = _resolve_faculty_email(db, faculty)
+    if fac_email and faculty_team_rows:
+        subj, txt, htm = build_faculty_final_allocation_email(
+            faculty_name=faculty.name,
+            finalization_scope=finalization_scope,
+            teams=faculty_team_rows,
+        )
+        job = _enqueue_outbox_job(
+            db,
+            idempotency_key=f"FINAL_FACULTY_ALLOCATION:fac:{faculty.id}:scope:{scope_slug}",
+            notification_type="FINAL_FACULTY_ALLOCATION",
+            recipient_role="FACULTY",
+            recipient_name=faculty.name,
+            recipient_email=fac_email,
+            subject=subj,
+            text_body=txt,
+            html_body=htm,
+            team_id=approved_teams[0].id if len(approved_teams) == 1 else None,
+            faculty_id=faculty.id,
+            academic_year=finalization_scope,
+            event_id=event_id,
+            approval_decision="APPROVED",
+        )
+        if job is not None:
+            queued.append(job)
+
+    for team in rejected_teams:
+        alloc_ver = int(getattr(team, "allocation_version", 1) or 1)
+        yr_label = year_resolver(team) if year_resolver else "All Years"
+        for member in sorted(team.members, key=lambda m: m.member_order):
+            addr = _resolve_member_email(member)
+            if not VALID_EMAIL_RE.match(addr):
+                continue
+            subj, txt, htm = build_final_rejection_email(
+                recipient_name=member.student_name,
+                team_number=team.team_number,
+                academic_year=yr_label,
+                team_size=team.team_size,
+                faculty_name=faculty.name,
+                rejection_reason=getattr(team, "rejection_reason", None),
+                is_faculty=False,
+            )
+            job = _enqueue_outbox_job(
+                db,
+                idempotency_key=f"FINAL_REJECTION:team:{team.id}:ver:{alloc_ver}:member:{member.id}",
+                notification_type="FINAL_REJECTION",
+                recipient_role="STUDENT",
+                recipient_name=member.student_name,
+                recipient_email=addr,
+                subject=subj,
+                text_body=txt,
+                html_body=htm,
+                team_id=team.id,
+                team_member_id=member.id,
+                student_id=member.student_id,
+                faculty_id=faculty.id,
+                academic_year=yr_label,
+                team_size=team.team_size,
+                event_id=event_id,
+                approval_decision="REJECTED",
+            )
+            if job is not None:
+                queued.append(job)
+
+    return queued

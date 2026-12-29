@@ -362,13 +362,13 @@ class EmailLog(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    team_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True
+    team_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    team_member_id: Mapped[int] = mapped_column(
+    team_member_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("team_members.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     student_id: Mapped[int | None] = mapped_column(
@@ -376,6 +376,28 @@ class EmailLog(Base):
         ForeignKey("students.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+    faculty_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("faculties.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    recipient_role: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="STUDENT",
+        server_default=text("'STUDENT'"),
+        index=True,
+    )
+    academic_year: Mapped[str | None] = mapped_column(
+        String(30), nullable=True, index=True
+    )
+    team_size: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, index=True
+    )
+    event_id: Mapped[str | None] = mapped_column(
+        String(120), nullable=True, index=True
     )
     notification_type: Mapped[str] = mapped_column(
         String(40),

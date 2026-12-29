@@ -1386,10 +1386,23 @@ def update_admin_email_config(
         ) from exc
 
 
+@router.get("/emails/template-preview")
+def preview_email_template(
+    template_key: str = Query(default="FACULTY_REQUEST_RECEIVED"),
+    _admin: Admin = Depends(get_current_admin),
+):
+    from app.services.email_templates import render_template_preview
+
+    return render_template_preview(template_key.strip().upper())
+
+
 @router.get("/emails", response_model=AdminEmailOverviewResponse)
 def list_email_logs(
     delivery_status: str | None = Query(default=None, alias="status"),
     notification_type: str | None = Query(default=None),
+    recipient_role: str | None = Query(default=None),
+    academic_year: str | None = Query(default=None),
+    team_size: int | None = Query(default=None),
     approval_decision: str | None = Query(default=None),
     team_id: int | None = Query(default=None),
     search: str | None = Query(default=None),
@@ -1408,6 +1421,14 @@ def list_email_logs(
             query = query.filter(
                 EmailLog.notification_type == notification_type.strip().upper()
             )
+        if recipient_role and recipient_role.strip():
+            query = query.filter(
+                EmailLog.recipient_role == recipient_role.strip().upper()
+            )
+        if academic_year and academic_year.strip():
+            query = query.filter(EmailLog.academic_year.ilike(f"%{academic_year.strip()}%"))
+        if team_size is not None:
+            query = query.filter(EmailLog.team_size == team_size)
         if approval_decision and approval_decision.strip():
             query = query.filter(
                 EmailLog.approval_decision == approval_decision.strip().upper()
@@ -1539,7 +1560,7 @@ def list_email_logs(
         sender_domain=cfg.get("sender_domain"),
         reply_to_email=cfg["reply_to_email"],
         domain_verification_warning=cfg.get("domain_verification_warning"),
-        primary_provider="RESEND",
+        primary_provider=cfg.get("primary_provider", "GMAIL_API"),
         last_successful_at=agg[9],
         logs=[
             EmailLogItem(
@@ -1547,12 +1568,16 @@ def list_email_logs(
                 team_id=l.team_id,
                 team_number=l.team.team_number if l.team else None,
                 team_member_id=l.team_member_id,
+                faculty_id=getattr(l, "faculty_id", None),
+                recipient_role=getattr(l, "recipient_role", "STUDENT") or "STUDENT",
+                academic_year=getattr(l, "academic_year", None),
+                team_size=getattr(l, "team_size", None),
                 notification_type=getattr(l, "notification_type", "TEAM_REGISTRATION") or "TEAM_REGISTRATION",
                 approval_decision=getattr(l, "approval_decision", None),
                 recipient_name=l.recipient_name,
                 recipient_email=l.recipient_email,
                 subject=l.subject,
-                primary_provider=getattr(l, "primary_provider", "RESEND") or "RESEND",
+                primary_provider=getattr(l, "primary_provider", "GMAIL_API") or "GMAIL_API",
                 fallback_provider=getattr(l, "fallback_provider", None),
                 provider_used=getattr(l, "provider_used", None),
                 provider_message_id=getattr(l, "provider_message_id", None),
