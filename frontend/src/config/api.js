@@ -1,4 +1,4 @@
-const PRODUCTION_API_ORIGIN = 'https://backend-production-0ef31052.up.railway.app'
+const PRODUCTION_API_ORIGIN = 'https://assigmentteamregistrationportal-production.up.railway.app'
 
 function isLocalHostname(url) {
   return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(url)
