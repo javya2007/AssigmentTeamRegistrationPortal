@@ -8,7 +8,7 @@ import logging
 from fastapi import HTTPException, status
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.cache import cache_delete
 
@@ -187,11 +187,11 @@ def get_student_team(
     membership = (
         db.query(TeamMember)
         .options(
-            joinedload(TeamMember.team).joinedload(Team.members).joinedload(TeamMember.student),
+            joinedload(TeamMember.team).selectinload(Team.members).joinedload(TeamMember.student),
             joinedload(TeamMember.team).joinedload(Team.terms_acceptance),
-            joinedload(TeamMember.team).joinedload(Team.email_logs),
+            joinedload(TeamMember.team).selectinload(Team.email_logs),
             joinedload(TeamMember.team).joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
-            joinedload(TeamMember.team).joinedload(Team.title_submissions).joinedload(ProjectTitleSubmission.reviewed_by_faculty),
+            joinedload(TeamMember.team).selectinload(Team.title_submissions).joinedload(ProjectTitleSubmission.reviewed_by_faculty),
         )
         .populate_existing()
         .filter(condition)

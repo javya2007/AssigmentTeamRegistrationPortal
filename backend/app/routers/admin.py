@@ -65,8 +65,11 @@ from app.security import hash_secret
 from app.services.batch_student_import_service import process_batch_student_import
 from app.services.email_service import (
     get_email_config_status,
+    get_email_queue_state,
+    pause_email_queue,
     preview_bulk_student_emails,
     resend_single_email_log,
+    resume_email_queue,
     retry_all_failed_emails,
     save_email_config,
     send_all_registered_team_emails,
@@ -1443,14 +1446,22 @@ def list_email_logs(
         ).one()
 
         cfg = get_email_config_status(db)
-        eligible_students_count = (
-            db.query(func.count(func.distinct(TeamMember.student_id)))
-            .join(Student, Student.id == TeamMember.student_id)
-            .filter(func.coalesce(Student.email, TeamMember.email).isnot(None))
-            .filter(func.coalesce(Student.email, TeamMember.email) != "")
+        bulk_stats = preview_bulk_student_emails(db)
+        queue_state = get_email_queue_state()
+        sending_count = int(
+            db.query(func.count(EmailLog.id))
+            .filter(EmailLog.status == "SENDING")
             .scalar()
             or 0
         )
+        total_teams_count = int(db.query(func.count(Team.id)).scalar() or 0)
+        teams_notified_count = int(
+            db.query(func.count(func.distinct(EmailLog.team_id)))
+            .filter(EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")))
+            .scalar()
+            or 0
+        )
+        eligible_students_count = bulk_stats["valid_email_addresses"]
     except SQLAlchemyError as exc:
         logging.getLogger(__name__).exception(
             "Database error in GET /api/admin/emails (page=%s, page_size=%s)",
@@ -1474,6 +1485,17 @@ def list_email_logs(
         retry_count=int(agg[6] or 0),
         failed_count=int(agg[7] or 0),
         pending_count=int(agg[8] or 0),
+        sending_count=sending_count,
+        total_registered_students=bulk_stats["total_registered_students"],
+        valid_email_addresses=bulk_stats["valid_email_addresses"],
+        missing_email_addresses=bulk_stats["missing_addresses"],
+        invalid_email_addresses=0,
+        duplicate_addresses=bulk_stats["duplicate_addresses"],
+        remaining_count=bulk_stats["eligible_recipients"],
+        total_teams=total_teams_count,
+        teams_notified_count=teams_notified_count,
+        paused_due_to_quota=queue_state["paused_due_to_quota"],
+        quota_pause_reason=queue_state["quota_pause_reason"],
         total=total,
         page=page,
         page_size=page_size,
@@ -1749,6 +1771,26 @@ def retry_failed_emails_bulk(
     result = retry_all_failed_emails(db)
     cache_delete(ADMIN_STATS_CACHE_KEY)
     return BulkEmailRetryResponse(**result)
+
+
+@router.post(
+    "/emails/pause",
+    dependencies=[Depends(rate_limit("admin_email_config", 15, 60))],
+)
+def admin_pause_email_queue(
+    _admin: Admin = Depends(get_current_admin),
+):
+    return pause_email_queue()
+
+
+@router.post(
+    "/emails/resume",
+    dependencies=[Depends(rate_limit("admin_email_config", 15, 60))],
+)
+def admin_resume_email_queue(
+    _admin: Admin = Depends(get_current_admin),
+):
+    return resume_email_queue()
 
 
 @router.post(

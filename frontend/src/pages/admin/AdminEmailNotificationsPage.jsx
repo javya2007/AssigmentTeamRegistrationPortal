@@ -375,8 +375,57 @@ export default function AdminEmailNotificationsPage() {
         </div>
       </div>
 
+      {overview?.paused_due_to_quota && (
+        <AlertBanner type="warning">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>Email Queue Paused (Gmail Quota):</strong>{' '}
+              {overview.quota_pause_reason || 'Paused to respect Gmail sending limits.'}
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                await api.resumeEmailQueue()
+                loadData()
+              }}
+              className="rounded-lg bg-[#010D47] px-3 py-1 text-xs font-bold text-[#00FFFF] hover:bg-[#021670]"
+            >
+              Resume Queue
+            </button>
+          </div>
+        </AlertBanner>
+      )}
       {notice && <AlertBanner type="success">{notice}</AlertBanner>}
       {error && <AlertBanner type="error">{error}</AlertBanner>}
+
+      {/* Live Student Coverage Progress Bar */}
+      {overview && (
+        <div className="portal-card p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-[#010D47]">
+              Student Email Coverage: {overview.sent_count ?? 0} /{' '}
+              {overview.valid_email_addresses || overview.eligible_students_count || 0} unique recipients
+              {' '}({Math.min(100, Math.round(((overview.sent_count || 0) / Math.max(1, overview.valid_email_addresses || overview.eligible_students_count || 1)) * 100))}%)
+            </span>
+            <span className="text-slate-600">
+              Teams Covered: <strong>{overview.teams_notified_count ?? 0} / {overview.total_teams ?? 0}</strong> •
+              Remaining: <strong className="text-[#010D47]">{overview.remaining_count ?? 0}</strong> •
+              Queued: <strong>{overview.pending_count ?? 0}</strong> •
+              Sending: <strong>{overview.sending_count ?? 0}</strong> •
+              Missing: <strong>{overview.missing_email_addresses ?? 0}</strong> •
+              Duplicates: <strong>{overview.duplicate_addresses ?? 0}</strong>
+            </span>
+          </div>
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+            <div
+              className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+              style={{
+                width: `${Math.min(100, Math.round(((overview.sent_count || 0) / Math.max(1, overview.valid_email_addresses || overview.eligible_students_count || 1)) * 100))}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* A. Gmail API Settings & Delivery Summary Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

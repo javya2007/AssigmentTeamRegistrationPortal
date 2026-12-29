@@ -515,6 +515,17 @@ class AdminEmailOverviewResponse(BaseModel):
     retry_count: int = 0
     failed_count: int
     pending_count: int
+    sending_count: int = 0
+    total_registered_students: int = 0
+    valid_email_addresses: int = 0
+    missing_email_addresses: int = 0
+    invalid_email_addresses: int = 0
+    duplicate_addresses: int = 0
+    remaining_count: int = 0
+    total_teams: int = 0
+    teams_notified_count: int = 0
+    paused_due_to_quota: bool = False
+    quota_pause_reason: str | None = None
     total: int = 0
     page: int = 1
     page_size: int = 25

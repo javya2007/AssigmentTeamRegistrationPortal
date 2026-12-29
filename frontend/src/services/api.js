@@ -521,6 +521,10 @@ export const api = {
       method: 'POST',
     }),
   previewBulkEmails: () => request('/api/admin/emails/preview-bulk'),
+  pauseEmailQueue: () =>
+    request('/api/admin/emails/pause', { method: 'POST' }),
+  resumeEmailQueue: () =>
+    request('/api/admin/emails/resume', { method: 'POST' }),
   getAdminEmailWebhooks: (limit = 50) =>
     request(`/api/admin/emails/webhooks?limit=${encodeURIComponent(limit)}`),
   getAdminEmailConfig: () => request('/api/admin/emails/config'),

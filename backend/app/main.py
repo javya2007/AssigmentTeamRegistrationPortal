@@ -66,13 +66,14 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     email_cfg = get_effective_email_config()
-    if not email_cfg["resend_configured"]:
+    if not email_cfg.get("gmail_configured"):
         logger.warning(
-            "Resend email configuration incomplete (set RESEND_API_KEY and RESEND_FROM_EMAIL)."
+            "Gmail API OAuth configuration incomplete (%s); core portal remains active.",
+            email_cfg.get("sender_error") or "missing OAuth credentials",
         )
     else:
         logger.info(
-            "Resend HTTPS API email configuration loaded for sender %s.",
+            "Gmail REST API (OAuth2 HTTPS) email configuration loaded for sender %s.",
             email_cfg["from_email"],
         )
 
@@ -88,17 +89,18 @@ async def lifespan(_app: FastAPI):
         logger.warning("Database schema incomplete: %s", db_status["message"])
     else:
         logger.info(db_status["message"])
-        ensure_email_schema(engine)
-        ensure_faculty_auth_schema(engine)
-        ensure_student_batch_schema(engine)
-        ensure_faculty_evaluation_schema(engine)
-        ensure_faculty_capacity_schema(engine)
-        ensure_team_approval_schema(engine)
-        ensure_team_contact_audit_schema(engine)
-        ensure_project_title_schema(engine)
-        ensure_weekly_activities_schema(engine)
-        ensure_faculty_visits_schema(engine)
-        ensure_faculty_workflow_v2_schema(engine)
+        if os.getenv("ALEMBIC_MIGRATED_ON_START") != "1":
+            ensure_email_schema(engine)
+            ensure_faculty_auth_schema(engine)
+            ensure_student_batch_schema(engine)
+            ensure_faculty_evaluation_schema(engine)
+            ensure_faculty_capacity_schema(engine)
+            ensure_team_approval_schema(engine)
+            ensure_team_contact_audit_schema(engine)
+            ensure_project_title_schema(engine)
+            ensure_weekly_activities_schema(engine)
+            ensure_faculty_visits_schema(engine)
+            ensure_faculty_workflow_v2_schema(engine)
         try:
             recovered_jobs = recover_stale_email_jobs()
             if recovered_jobs:

@@ -45,6 +45,31 @@ _gmail_token_lock = threading.Lock()
 _gmail_token_cache: dict = {"access_token": None, "expires_at": 0.0, "client_id": None}
 _bulk_queue_lock = threading.Lock()
 _bulk_queue_running = False
+_quota_pause_state: dict = {"paused": False, "reason": None, "paused_at": None}
+
+
+def get_email_queue_state() -> dict:
+    return {
+        "running": _bulk_queue_running,
+        "paused_due_to_quota": bool(_quota_pause_state.get("paused")),
+        "quota_pause_reason": _quota_pause_state.get("reason"),
+        "paused_at": _quota_pause_state.get("paused_at"),
+    }
+
+
+def pause_email_queue(reason: str = "Paused by administrator.") -> dict:
+    _quota_pause_state["paused"] = True
+    _quota_pause_state["reason"] = reason
+    _quota_pause_state["paused_at"] = datetime.now(timezone.utc).isoformat()
+    return get_email_queue_state()
+
+
+def resume_email_queue() -> dict:
+    _quota_pause_state["paused"] = False
+    _quota_pause_state["reason"] = None
+    _quota_pause_state["paused_at"] = None
+    _trigger_background_email_queue()
+    return get_email_queue_state()
 VALID_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 DISALLOWED_SENDER_DOMAINS = {"gmail.com", "googlemail.com"}
 PLACEHOLDER_SENDER_DOMAINS = {
@@ -644,6 +669,9 @@ def build_team_confirmation_text(team: Team, recipient: TeamMember) -> str:
         members_sorted[0] if members_sorted else None,
     )
     leader_name = leader_member.student_name if leader_member else ""
+    from app.services.validation import resolve_team_academic_year
+
+    academic_year, _, _ = resolve_team_academic_year(team.team_number)
     alloc = getattr(team, "faculty_allocation", None)
     faculty_obj = getattr(alloc, "faculty", None) if alloc is not None else None
     faculty_line = (
@@ -666,11 +694,14 @@ def build_team_confirmation_text(team: Team, recipient: TeamMember) -> str:
     return (
         f"Dear {recipient.student_name},\n\n"
         "Congratulations! You have successfully registered for your assignment group.\n\n"
-        "Team Registration Details:\n"
-        f"Team Number: {team.team_number}\n"
+        "Student & Team Registration Details:\n"
+        f"Student Name: {recipient.student_name}\n"
+        f"Registration Number: {recipient.registration_number}\n"
+        f"Academic Year: {academic_year}\n"
+        f"Team ID: {team.team_number}\n"
+        f"Team Type: {team.team_size}P ({team.team_size} Members)\n"
         f"Group: {team.group_name}\n"
         f"Team Leader Name: {leader_name}\n"
-        f"Team Size: {team.team_size}\n"
         f"{faculty_line}\n"
         "Complete Team Details:\n\n"
         f"{table_block}\n\n"
@@ -1085,10 +1116,10 @@ def send_resend_test_email(
             "provider_message_id": None,
         }
 
-    logger.info("Resend test email sent to %s (id=%s)", target_email, provider_msg_id)
+    logger.info("Gmail API test email sent to %s (id=%s)", target_email, provider_msg_id)
     return {
         "ok": True,
-        "message": f"Test email submitted successfully to {target_email} via Resend.",
+        "message": f"Test email submitted successfully to {target_email} via Gmail REST API.",
         "test_email_sent": True,
         "recipient_email": target_email,
         "provider_message_id": provider_msg_id,
@@ -1103,7 +1134,9 @@ def _resolve_member_email(member: TeamMember) -> str:
     return (student_email or member.email or "").strip().lower()
 
 
-def ensure_team_email_logs(db: Session, team: Team) -> list[EmailLog]:
+def ensure_team_email_logs(
+    db: Session, team: Team, *, commit: bool = True
+) -> list[EmailLog]:
     existing_by_member_id: dict[int, EmailLog] = {}
     existing_by_email: dict[str, EmailLog] = {}
     for log in team.email_logs:
@@ -1149,7 +1182,10 @@ def ensure_team_email_logs(db: Session, team: Team) -> list[EmailLog]:
             existing_by_member_id[member.id] = log
             logs.append(log)
 
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return logs
 
 
@@ -1297,6 +1333,8 @@ def _trigger_background_email_queue() -> bool:
         global _bulk_queue_running
         try:
             while True:
+                if _quota_pause_state.get("paused"):
+                    break
                 res = process_pending_email_queue(batch_size=40)
                 if res.get("processed", 0) == 0:
                     break
@@ -1494,7 +1532,7 @@ def send_all_registered_team_emails(
     queued_count = 0
     seen_emails: set[str] = set()
     for team in teams:
-        logs = ensure_team_email_logs(db, team)
+        logs = ensure_team_email_logs(db, team, commit=False)
         members_by_id = {m.id: m for m in team.members}
         for log in logs:
             addr = (log.recipient_email or "").strip().lower()
@@ -2189,9 +2227,26 @@ def process_pending_email_queue(
                 db.commit()
                 sent_count += 1
             except Exception as exc:
+                err_str = str(exc)[:500]
+                lower_err = err_str.lower()
+                if "quota" in lower_err or "daily" in lower_err or "limit exceeded" in lower_err:
+                    row.status = "PENDING"
+                    row.error_message = err_str
+                    row.next_retry_at = datetime.now(timezone.utc) + timedelta(minutes=15)
+                    db.query(EmailLog).filter(
+                        EmailLog.id.in_(claimed_ids),
+                        EmailLog.status == "SENDING",
+                    ).update(
+                        {EmailLog.status: "PENDING", EmailLog.next_retry_at: None},
+                        synchronize_session=False,
+                    )
+                    db.commit()
+                    pause_email_queue(err_str)
+                    requeued_count += 1
+                    break
                 row.attempts += 1
                 max_att = int(row.max_attempts or settings.EMAIL_MAX_RETRIES or 5)
-                row.error_message = str(exc)[:500]
+                row.error_message = err_str
                 if row.attempts >= max_att:
                     row.status = "FAILED"
                     row.next_retry_at = None
@@ -2202,7 +2257,7 @@ def process_pending_email_queue(
                     row.next_retry_at = datetime.now(timezone.utc) + timedelta(seconds=backoff_sec)
                     requeued_count += 1
                 db.commit()
-                # Brief pacing between sends to respect Resend per-second limits
+                # Brief pacing between sends to respect Gmail API per-second limits
                 time.sleep(0.15)
         return {
             "processed": len(claimed_ids),

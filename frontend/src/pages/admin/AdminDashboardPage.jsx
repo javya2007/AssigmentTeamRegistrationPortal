@@ -53,6 +53,8 @@ export default function AdminDashboardPage() {
   const [retryingEmails, setRetryingEmails] = useState(false)
   const [sendingAllEmails, setSendingAllEmails] = useState(false)
   const [confirmSendAllOpen, setConfirmSendAllOpen] = useState(false)
+  const [bulkPreview, setBulkPreview] = useState(null)
+  const [loadingBulkPreview, setLoadingBulkPreview] = useState(false)
   const [retryFeedback, setRetryFeedback] = useState('')
   const [testEmailAddress, setTestEmailAddress] = useState('')
   const [testingEmail, setTestingEmail] = useState(false)
@@ -531,11 +533,18 @@ export default function AdminDashboardPage() {
             <button
               type="button"
               disabled={sendingAllEmails || stats.total_teams === 0}
-              onClick={() => setConfirmSendAllOpen(true)}
+              onClick={() => {
+                setConfirmSendAllOpen(true)
+                setLoadingBulkPreview(true)
+                api.previewBulkEmails()
+                  .then((p) => setBulkPreview(p))
+                  .catch(() => setBulkPreview(null))
+                  .finally(() => setLoadingBulkPreview(false))
+              }}
               className="btn-secondary py-2 px-4 text-xs sm:text-sm disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5 text-[#00FFFF]" />
-              {sendingAllEmails ? 'Sending All...' : 'Send Emails to All Teams'}
+              {sendingAllEmails ? 'Queuing...' : 'Send Emails to All Registered Students'}
             </button>
 
             <button
@@ -1313,15 +1322,30 @@ export default function AdminDashboardPage() {
       </div>
       <ConfirmDialog
         open={confirmSendAllOpen}
-        title="Send Confirmation Emails to All Registered Teams?"
-        message={`This will queue and send separate confirmation emails ("Assignment Team Members") via Gmail REST API to every pending or failed team member across all ${stats.total_teams} registered team(s). Already-sent recipients will be skipped automatically.`}
-        confirmText={sendingAllEmails ? 'Sending...' : 'Yes, Send Confirmation Emails'}
+        title="Send Confirmation Emails to All Registered Students?"
+        message={`This will queue and send separate confirmation emails via Gmail REST API to all eligible registered students across all ${stats.total_teams} registered team(s). Previously successful recipients are skipped automatically.`}
+        confirmText={sendingAllEmails ? 'Queuing...' : 'Yes, Send to All Registered Students'}
         onConfirm={handleSendAllTeams}
         onCancel={() => {
           if (!sendingAllEmails) setConfirmSendAllOpen(false)
         }}
         loading={sendingAllEmails}
-      />
+      >
+        <div className="mt-2 rounded-xl border border-slate-200 bg-[#F5F7FC] p-3 text-xs space-y-1.5">
+          {loadingBulkPreview ? (
+            <p className="text-slate-500">Calculating registered student email summary...</p>
+          ) : bulkPreview ? (
+            <div className="grid grid-cols-2 gap-2">
+              <div>Total Registered Students: <strong>{bulkPreview.total_registered_students}</strong></div>
+              <div>Valid Email Addresses: <strong className="text-emerald-700">{bulkPreview.valid_email_addresses}</strong></div>
+              <div>Duplicate Addresses: <strong>{bulkPreview.duplicate_addresses}</strong></div>
+              <div>Missing Addresses: <strong className="text-amber-700">{bulkPreview.missing_addresses}</strong></div>
+              <div>Previously Sent (Skipped): <strong>{bulkPreview.already_sent_count}</strong></div>
+              <div>Remaining Eligible: <strong className="text-[#010D47]">{bulkPreview.eligible_recipients}</strong></div>
+            </div>
+          ) : null}
+        </div>
+      </ConfirmDialog>
       <ConfirmDialog
         open={Boolean(confirmStopTarget)}
         title={

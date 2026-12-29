@@ -94,6 +94,7 @@ def main() -> None:
         raise SystemExit(1) from exc
 
     _run_migrations_with_retry()
+    os.environ["ALEMBIC_MIGRATED_ON_START"] = "1"
 
     port_raw = (os.getenv("PORT") or "8000").strip()
     try:
