@@ -351,15 +351,14 @@ class TermsAcceptance(Base):
 class EmailLog(Base):
     __tablename__ = "email_logs"
     __table_args__ = (
-        UniqueConstraint(
-            "team_id", "recipient_email", name="uq_email_logs_team_recipient"
-        ),
         CheckConstraint(
             "status IN ('PENDING', 'SENDING', 'ACCEPTED', 'DELIVERED', 'SENT', 'FAILED')",
             name="ck_email_logs_status",
         ),
         Index("ix_email_logs_status_updated_at", "status", "updated_at"),
         Index("ix_email_logs_team_status", "team_id", "status"),
+        Index("ix_email_logs_team_notification", "team_id", "notification_type"),
+        Index("ix_email_logs_status_next_retry", "status", "next_retry_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -371,6 +370,30 @@ class EmailLog(Base):
         ForeignKey("team_members.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
+    )
+    student_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("students.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    notification_type: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default="TEAM_REGISTRATION",
+        server_default=text("'TEAM_REGISTRATION'"),
+        index=True,
+    )
+    approval_decision: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(
+        String(160), unique=True, nullable=True, index=True
+    )
+    payload_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    next_retry_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    max_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default=text("5")
     )
     recipient_name: Mapped[str] = mapped_column(String(150), nullable=False)
     recipient_email: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -421,6 +444,29 @@ class EmailLog(Base):
 
     team: Mapped["Team"] = relationship(back_populates="email_logs")
     member: Mapped["TeamMember"] = relationship()
+
+
+class EmailWebhookEvent(Base):
+    __tablename__ = "email_webhook_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    svix_id: Mapped[str | None] = mapped_column(
+        String(120), unique=True, nullable=True, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    resend_email_id: Mapped[str | None] = mapped_column(
+        String(120), nullable=True, index=True
+    )
+    email_log_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("email_logs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    event_timestamp: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class RateLimitBucket(Base):

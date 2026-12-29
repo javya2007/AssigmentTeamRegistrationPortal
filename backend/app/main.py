@@ -46,7 +46,9 @@ from app.schemas import PortalAvailabilityResponse
 from app.seed import ensure_seed_data
 from app.services.email_service import (
     get_effective_email_config,
+    process_pending_email_queue,
     process_resend_webhook_event,
+    recover_stale_email_jobs,
     verify_resend_webhook_signature,
 )
 from app.services.server_management_service import get_portal_availability
@@ -97,6 +99,12 @@ async def lifespan(_app: FastAPI):
         ensure_weekly_activities_schema(engine)
         ensure_faculty_visits_schema(engine)
         ensure_faculty_workflow_v2_schema(engine)
+        try:
+            recovered_jobs = recover_stale_email_jobs()
+            if recovered_jobs:
+                logger.info("Recovered %s stale email queue jobs.", recovered_jobs)
+        except Exception:
+            pass
         if settings.AUTO_SEED_ON_STARTUP:
             try:
                 with SessionLocal() as db:

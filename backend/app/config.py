@@ -97,19 +97,29 @@ class Settings(BaseSettings):
     RATE_LIMIT_ADMIN_REPORTS_PER_MIN: int = 5
     RATE_LIMIT_ADMIN_SERVER_PER_MIN: int = 10
 
-    # Resend HTTPS API Email Configuration (read from environment variables; never hardcode credentials)
+    # Email / SMTP / Resend Configuration (read from environment variables; never hardcode credentials)
+    EMAIL_PROVIDER: str = "auto"
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_SECURE: bool = False
+    SMTP_USER: str = ""
+    SMTP_PASS: str = ""
+    EMAIL_FROM_NAME: str = "RGMCET CSE Department"
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = ""
     RESEND_FROM: str = ""
     RESEND_FROM_NAME: str = "Assignment Team Registration Portal"
     RESEND_REPLY_TO: str = ""
     RESEND_WEBHOOK_SECRET: str = ""
+    RESEND_WEBHOOK_URL: str = ""
     RESEND_TIMEOUT_SECONDS: int = 15
     EMAIL_TIMEOUT_SECONDS: int = 15
-    EMAIL_MAX_RETRIES: int = 3
+    EMAIL_MAX_RETRIES: int = 5
     EMAIL_AUTO_SEND_ENABLED: bool = True
     EMAIL_FROM: str = ""
     EMAIL_ENCRYPTION_KEY: str = ""
+    EVENT_NAME: str = "Assignment Team Registration"
+    ORGANIZING_TEAM_NAME: str = "Department of CSE"
 
     # Railway Server Management (keep credentials strictly in backend env vars)
     RAILWAY_API_TOKEN: str = ""

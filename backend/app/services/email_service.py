@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, parseaddr
 import hashlib
 import hmac
 import html
+import json
 import logging
 import os
 from pathlib import Path
 import re
+import smtplib
 import socket
 import ssl
 import threading
@@ -27,7 +29,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.config import get_settings
 from app.database import SessionLocal
-from app.models import EmailLog, SystemEmailSetting, Team, TeamMember
+from app.models import EmailLog, EmailWebhookEvent, SystemEmailSetting, Team, TeamMember
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 load_dotenv()
@@ -65,27 +67,31 @@ def _extract_sender_domain(sender_email: str | None) -> str | None:
     return addr.rsplit("@", 1)[1].strip() or None
 
 
-def validate_sender_email(sender_email: str | None) -> tuple[bool, str | None]:
-    """Validate that the sender address is a valid email on a non-Gmail, non-placeholder domain."""
+def validate_sender_email(
+    sender_email: str | None, *, provider: str = "RESEND"
+) -> tuple[bool, str | None]:
+    """Validate that the sender address is valid for the active email provider."""
     addr = (sender_email or "").strip().lower()
     if not addr or not VALID_EMAIL_RE.match(addr):
         return (
             False,
             "Sender email (EMAIL_FROM) is not configured or invalid. "
-            "Set EMAIL_FROM to an address on your verified Resend domain.",
+            "Set EMAIL_FROM to an authorized sender email address (e.g. 24091a0511@rgmcet.edu.in).",
         )
+    if (provider or "RESEND").upper() == "SMTP":
+        return True, None
     domain = addr.rsplit("@", 1)[1].lower()
     if domain in DISALLOWED_SENDER_DOMAINS:
         return (
             False,
             "Gmail addresses (@gmail.com) cannot be used as the Resend sender address. "
-            "Set EMAIL_FROM to an address on your verified Resend domain, and keep your Gmail address in RESEND_REPLY_TO.",
+            "Use EMAIL_PROVIDER=smtp with Google Workspace/Gmail SMTP, or set EMAIL_FROM to a verified Resend domain.",
         )
     if domain in PLACEHOLDER_SENDER_DOMAINS:
         return (
             False,
             f"Sender domain '{domain}' is a placeholder. "
-            "Set EMAIL_FROM to an address on your verified Resend domain.",
+            "Set EMAIL_FROM to your verified sender email address.",
         )
     return True, None
 
@@ -195,15 +201,29 @@ def get_effective_email_config(db: Session | None = None) -> dict:
     parsed_from_name, parsed_from_email = _parse_sender_value(raw_env_from)
 
     env_from_name = (
-        os.getenv("RESEND_FROM_NAME")
+        os.getenv("EMAIL_FROM_NAME")
+        or settings.EMAIL_FROM_NAME
+        or os.getenv("RESEND_FROM_NAME")
         or settings.RESEND_FROM_NAME
-        or "Assignment Team Registration Portal"
+        or "RGMCET CSE Department"
     ).strip()
     env_reply_to = (os.getenv("RESEND_REPLY_TO") or settings.RESEND_REPLY_TO or "").strip()
     env_resend_key = (os.getenv("RESEND_API_KEY") or settings.RESEND_API_KEY or "").strip()
     env_webhook_secret = (
         os.getenv("RESEND_WEBHOOK_SECRET") or settings.RESEND_WEBHOOK_SECRET or ""
     ).strip()
+
+    env_provider = (
+        os.getenv("EMAIL_PROVIDER") or settings.EMAIL_PROVIDER or "auto"
+    ).strip().lower()
+    smtp_host = (os.getenv("SMTP_HOST") or settings.SMTP_HOST or "smtp.gmail.com").strip()
+    try:
+        smtp_port = int((os.getenv("SMTP_PORT") or str(settings.SMTP_PORT or 587)).strip())
+    except ValueError:
+        smtp_port = 587
+    smtp_secure = _parse_bool_env("SMTP_SECURE", settings.SMTP_SECURE)
+    smtp_user = (os.getenv("SMTP_USER") or settings.SMTP_USER or "").strip().lower()
+    smtp_pass = (os.getenv("SMTP_PASS") or settings.SMTP_PASS or "").strip()
 
     db_resend_key = decrypt_secret(db_row.resend_api_key_encrypted) if db_row else None
     resend_api_key = (env_resend_key or db_resend_key or "").strip()
@@ -213,12 +233,22 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         if db_row and db_row.sender_email
         else ""
     )
-    from_email = (parsed_from_email or db_sender_email or "").strip().lower()
+    use_smtp = env_provider == "smtp" or (
+        env_provider == "auto" and bool(smtp_user and smtp_pass)
+    )
+    active_provider = "SMTP" if use_smtp else "RESEND"
+
+    from_email = (
+        parsed_from_email
+        or db_sender_email
+        or (smtp_user if use_smtp else "")
+        or ""
+    ).strip().lower()
     from_name = (
         parsed_from_name
         or (db_row.sender_name if db_row and db_row.sender_name else "")
         or env_from_name
-        or "Assignment Team Registration Portal"
+        or "RGMCET CSE Department"
     ).strip()
     reply_to = (
         env_reply_to
@@ -226,8 +256,19 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         or ""
     ).strip()
 
-    sender_valid, sender_error = validate_sender_email(from_email)
-    resend_configured = bool(resend_api_key.startswith("re_") and sender_valid)
+    sender_valid, sender_error = validate_sender_email(
+        from_email, provider=active_provider
+    )
+    smtp_configured = bool(
+        use_smtp and smtp_host and smtp_user and smtp_pass and sender_valid
+    )
+    resend_only_configured = bool(resend_api_key.startswith("re_") and sender_valid)
+    email_configured = smtp_configured if use_smtp else resend_only_configured
+    if use_smtp and not smtp_configured and not sender_error:
+        sender_error = (
+            "SMTP configuration incomplete: set SMTP_USER and SMTP_PASS (Google App Password) "
+            "and EMAIL_FROM=24091a0511@rgmcet.edu.in."
+        )
     has_webhook_secret = bool(env_webhook_secret)
 
     timeout_raw = (
@@ -253,17 +294,25 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         "from_name": from_name,
         "reply_to": reply_to or None,
         "sender_error": sender_error,
+        "active_provider": active_provider,
+        "smtp_host": smtp_host,
+        "smtp_port": smtp_port,
+        "smtp_secure": smtp_secure,
+        "smtp_user": smtp_user,
+        "smtp_pass": smtp_pass,
+        "smtp_configured": smtp_configured,
         "resend_api_key": resend_api_key,
-        "has_resend_api_key": bool(resend_api_key.startswith("re_")),
+        "has_resend_api_key": bool(resend_api_key.startswith("re_")) or smtp_configured,
         "has_webhook_secret": has_webhook_secret,
-        "primary_provider": "RESEND",
-        "fallback_provider": None,
-        "resend_configured": resend_configured,
-        "resend_status": "CONFIGURED" if resend_configured else "UNCONFIGURED",
-        "config_status": "ACTIVE" if resend_configured else "UNCONFIGURED",
+        "primary_provider": active_provider,
+        "fallback_provider": "RESEND" if (use_smtp and resend_only_configured) else None,
+        "email_configured": email_configured,
+        "resend_configured": email_configured,
+        "resend_status": "CONFIGURED" if email_configured else "UNCONFIGURED",
+        "config_status": "ACTIVE" if email_configured else "UNCONFIGURED",
         "source": (
             "environment"
-            if (env_resend_key or parsed_from_email)
+            if (env_resend_key or parsed_from_email or smtp_user)
             else (
                 "database"
                 if db_row and (db_row.sender_email or db_row.resend_api_key_encrypted)
@@ -311,7 +360,7 @@ def get_email_config_status(db: Session) -> dict:
         "reply_to_email": cfg["reply_to"],
         "has_resend_api_key": cfg["has_resend_api_key"],
         "has_webhook_secret": cfg["has_webhook_secret"],
-        "primary_provider": "RESEND",
+        "primary_provider": cfg.get("active_provider", "RESEND"),
         "resend_status": cfg["resend_status"],
         "config_status": "DOMAIN_UNVERIFIED" if domain_warning else cfg["config_status"],
         "domain_verification_warning": domain_warning,
@@ -397,11 +446,99 @@ def _probe_resend_connectivity(
     return False, last_err
 
 
+def _probe_smtp_connectivity(cfg: dict) -> tuple[bool, str]:
+    """Verify TCP/TLS connectivity and SMTP authentication against Google Workspace / SMTP server."""
+    host = (cfg.get("smtp_host") or "smtp.gmail.com").strip()
+    port = int(cfg.get("smtp_port") or 587)
+    secure = bool(cfg.get("smtp_secure"))
+    user = (cfg.get("smtp_user") or "").strip()
+    password = (cfg.get("smtp_pass") or "").strip()
+    timeout = float(cfg.get("timeout") or 12.0)
+
+    if not user or not password:
+        return (
+            False,
+            "SMTP configuration incomplete: set SMTP_USER (24091a0511@rgmcet.edu.in) and SMTP_PASS (Google App Password).",
+        )
+
+    ctx = ssl.create_default_context()
+    try:
+        if secure or port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=timeout, context=ctx) as server:
+                server.ehlo()
+                server.login(user, password)
+                server.noop()
+        else:
+            with smtplib.SMTP(host, port, timeout=timeout) as server:
+                server.ehlo()
+                server.starttls(context=ctx)
+                server.ehlo()
+                server.login(user, password)
+                server.noop()
+        return True, f"Connected and authenticated to SMTP {host}:{port} as {user}."
+    except smtplib.SMTPAuthenticationError:
+        return (
+            False,
+            "SMTP authentication failed. Verify SMTP_USER and use a valid Google Workspace App Password for SMTP_PASS.",
+        )
+    except (smtplib.SMTPConnectError, TimeoutError, socket.timeout, OSError) as exc:
+        return (
+            False,
+            f"Unable to reach SMTP server {host}:{port} ({type(exc).__name__}). "
+            "If outbound SMTP ports are blocked by the host, use an HTTPS email API with a verified domain.",
+        )
+    except Exception as exc:
+        return False, f"SMTP verification failed ({type(exc).__name__})."
+
+
 def verify_resend_configuration(
     db: Session | None = None, *, check_connectivity: bool = True
 ) -> dict:
-    """Validate Resend API key, sender email domain, connectivity, and webhook configuration."""
+    """Validate active email provider (SMTP or Resend), sender email, connectivity, and webhook configuration."""
     cfg = get_effective_email_config(db)
+    if cfg.get("active_provider") == "SMTP":
+        if cfg.get("sender_error"):
+            return {
+                "ok": False,
+                "message": cfg["sender_error"],
+                "resend_configured": False,
+                "has_resend_api_key": False,
+                "has_webhook_secret": cfg["has_webhook_secret"],
+                "sender_email": cfg["from_email"],
+                "reply_to_email": cfg["reply_to"],
+            }
+        if not cfg.get("smtp_configured"):
+            return {
+                "ok": False,
+                "message": "SMTP configuration incomplete: set SMTP_USER, SMTP_PASS (App Password), and EMAIL_FROM.",
+                "resend_configured": False,
+                "has_resend_api_key": False,
+                "has_webhook_secret": cfg["has_webhook_secret"],
+                "sender_email": cfg["from_email"],
+                "reply_to_email": cfg["reply_to"],
+            }
+        if check_connectivity:
+            conn_ok, conn_msg = _probe_smtp_connectivity(cfg)
+            if not conn_ok:
+                return {
+                    "ok": False,
+                    "message": conn_msg,
+                    "resend_configured": False,
+                    "has_resend_api_key": True,
+                    "has_webhook_secret": cfg["has_webhook_secret"],
+                    "sender_email": cfg["from_email"],
+                    "reply_to_email": cfg["reply_to"],
+                }
+        return {
+            "ok": True,
+            "message": f"Google Workspace SMTP is configured and authenticated ({cfg['from_email']}).",
+            "resend_configured": True,
+            "has_resend_api_key": True,
+            "has_webhook_secret": cfg["has_webhook_secret"],
+            "sender_email": cfg["from_email"],
+            "reply_to_email": cfg["reply_to"],
+        }
+
     if not cfg["has_resend_api_key"]:
         return {
             "ok": False,
@@ -750,15 +887,87 @@ def _resend_http_send(msg: EmailMessage, cfg: dict) -> str | None:
     raise last_exc or RuntimeError("Resend API request failed.")
 
 
+def _smtp_send(msg: EmailMessage, cfg: dict) -> str | None:
+    """Send an EmailMessage via authenticated SMTP (Google Workspace / Gmail) with retry on transient errors."""
+    host = (cfg.get("smtp_host") or "smtp.gmail.com").strip()
+    port = int(cfg.get("smtp_port") or 587)
+    secure = bool(cfg.get("smtp_secure"))
+    user = (cfg.get("smtp_user") or "").strip()
+    password = (cfg.get("smtp_pass") or "").strip()
+    timeout = float(cfg.get("timeout") or 15.0)
+    max_retries = int(cfg.get("max_retries") or 3)
+
+    if not user or not password:
+        raise RuntimeError(
+            "SMTP credentials missing: set SMTP_USER and SMTP_PASS (Google App Password)."
+        )
+
+    if not msg.get("Message-ID"):
+        domain = _extract_sender_domain(cfg.get("from_email") or user) or "rgmcet.edu.in"
+        msg["Message-ID"] = f"<portal-{int(time.time() * 1000)}-{os.urandom(4).hex()}@{domain}>"
+    if cfg.get("reply_to") and not msg.get("Reply-To"):
+        msg["Reply-To"] = cfg["reply_to"]
+
+    ctx = ssl.create_default_context()
+    last_exc: Exception | None = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            if secure or port == 465:
+                with smtplib.SMTP_SSL(host, port, timeout=timeout, context=ctx) as server:
+                    server.ehlo()
+                    server.login(user, password)
+                    server.send_message(msg)
+            else:
+                with smtplib.SMTP(host, port, timeout=timeout) as server:
+                    server.ehlo()
+                    server.starttls(context=ctx)
+                    server.ehlo()
+                    server.login(user, password)
+                    server.send_message(msg)
+            return msg["Message-ID"]
+        except smtplib.SMTPAuthenticationError as exc:
+            raise RuntimeError(
+                "SMTP authentication failed. Verify SMTP_USER and use a valid Google Workspace App Password for SMTP_PASS."
+            ) from exc
+        except smtplib.SMTPRecipientsRefused as exc:
+            raise RuntimeError(f"Invalid or rejected recipient email address ({msg['To']}).") from exc
+        except (
+            smtplib.SMTPServerDisconnected,
+            smtplib.SMTPConnectError,
+            smtplib.SMTPDataError,
+            TimeoutError,
+            socket.timeout,
+            OSError,
+        ) as exc:
+            last_exc = RuntimeError(
+                f"SMTP delivery attempt {attempt}/{max_retries} failed ({type(exc).__name__}): "
+                "email provider temporarily unreachable or timed out."
+            )
+            if attempt < max_retries:
+                time.sleep(min(1.0 * (2 ** (attempt - 1)), 8.0))
+                continue
+            raise last_exc from exc
+    raise last_exc or RuntimeError("SMTP delivery failed.")
+
+
 def _dispatch_via_resend(
     msg: EmailMessage,
     cfg: dict,
     send_fn: Callable[[EmailMessage], None] | None = None,
 ) -> tuple[str, str | None]:
-    """Dispatch message exclusively via Resend HTTPS API (or injected test sender)."""
+    """Dispatch message via active email provider (SMTP or Resend HTTPS API) or injected test sender."""
     if send_fn is not None:
         send_fn(msg)
-        return "RESEND", None
+        return cfg.get("active_provider") or "RESEND", None
+
+    if cfg.get("active_provider") == "SMTP":
+        if not cfg.get("smtp_configured"):
+            raise RuntimeError(
+                cfg.get("sender_error")
+                or "SMTP is not configured. Set SMTP_USER, SMTP_PASS, and EMAIL_FROM."
+            )
+        msg_id = _smtp_send(msg, cfg)
+        return "SMTP", msg_id
 
     if not cfg.get("resend_configured"):
         raise RuntimeError(
@@ -844,6 +1053,8 @@ def ensure_team_email_logs(db: Session, team: Team) -> list[EmailLog]:
     existing_by_member_id: dict[int, EmailLog] = {}
     existing_by_email: dict[str, EmailLog] = {}
     for log in team.email_logs:
+        if (getattr(log, "notification_type", "TEAM_REGISTRATION") or "TEAM_REGISTRATION") != "TEAM_REGISTRATION":
+            continue
         if log.team_member_id is not None:
             existing_by_member_id[log.team_member_id] = log
         existing_by_email[log.recipient_email.strip().lower()] = log
@@ -859,6 +1070,8 @@ def ensure_team_email_logs(db: Session, team: Team) -> list[EmailLog]:
         if existing is not None:
             if existing.team_member_id is None:
                 existing.team_member_id = member.id
+            if existing.student_id is None and member.student_id is not None:
+                existing.student_id = member.student_id
             if existing.recipient_email != addr:
                 existing.recipient_email = addr
             logs.append(existing)
@@ -866,6 +1079,9 @@ def ensure_team_email_logs(db: Session, team: Team) -> list[EmailLog]:
             log = EmailLog(
                 team_id=team.id,
                 team_member_id=member.id,
+                student_id=member.student_id,
+                notification_type="TEAM_REGISTRATION",
+                idempotency_key=f"TEAM_REGISTRATION:team:{team.id}:member:{member.id}",
                 recipient_name=member.student_name,
                 recipient_email=addr,
                 subject=EMAIL_SUBJECT,
@@ -1241,23 +1457,55 @@ def _parse_event_timestamp(raw_ts: str | None) -> datetime:
 def process_resend_webhook_event(
     db: Session, payload: dict, *, svix_id: str | None = None
 ) -> dict:
-    """Update EmailLog delivery status from verified Resend webhook events."""
+    """Update EmailLog delivery status from verified Resend webhook events with full audit & idempotency."""
     event_type = str(payload.get("type") or "").strip().lower()
     data = payload.get("data") or {}
     email_id = str(data.get("email_id") or "").strip()
-    if not email_id:
-        return {"ok": True, "updated": False, "reason": "missing email_id"}
+    event_ts = _parse_event_timestamp(payload.get("created_at"))
+
+    if svix_id:
+        existing_evt = (
+            db.query(EmailWebhookEvent)
+            .filter(EmailWebhookEvent.svix_id == svix_id)
+            .first()
+        )
+        if existing_evt is not None:
+            return {
+                "ok": True,
+                "updated": False,
+                "duplicate": True,
+                "log_id": existing_evt.email_log_id,
+            }
 
     log = (
         db.query(EmailLog)
         .filter(EmailLog.provider_message_id == email_id)
         .first()
+        if email_id
+        else None
     )
+
+    evt_row = EmailWebhookEvent(
+        svix_id=svix_id,
+        event_type=event_type or "unknown",
+        resend_email_id=email_id or None,
+        email_log_id=log.id if log is not None else None,
+        payload_json=json.dumps(payload, default=str)[:8000],
+        event_timestamp=event_ts,
+    )
+    db.add(evt_row)
+
+    if not email_id:
+        db.commit()
+        return {"ok": True, "updated": False, "reason": "missing email_id"}
+
     if log is None:
+        db.commit()
         return {"ok": True, "updated": False, "reason": "email_log_not_found"}
 
-    # Duplicate webhook event prevention via Svix message ID
+    # Duplicate webhook event prevention via Svix message ID on log
     if svix_id and log.last_webhook_event_id == svix_id:
+        db.commit()
         return {
             "ok": True,
             "updated": False,
@@ -1266,7 +1514,6 @@ def process_resend_webhook_event(
             "log_id": log.id,
         }
 
-    event_ts = _parse_event_timestamp(payload.get("created_at"))
     log.last_webhook_event_id = svix_id
     log.last_webhook_event_type = event_type
     log.last_webhook_at = event_ts
@@ -1274,41 +1521,41 @@ def process_resend_webhook_event(
     if event_type == "email.sent":
         if log.status not in ("DELIVERED", "FAILED"):
             log.status = "SENT"
+            log.error_message = None
         if log.sent_at is None:
             log.sent_at = event_ts
-        log.error_message = None
         db.commit()
         return {"ok": True, "updated": True, "status": log.status, "log_id": log.id}
 
     if event_type == "email.delivered":
-        log.status = "DELIVERED"
+        if log.status != "FAILED":
+            log.status = "DELIVERED"
+            log.error_message = None
         log.delivered_at = event_ts
         if log.sent_at is None:
             log.sent_at = event_ts
-        log.error_message = None
-        db.commit()
-        return {"ok": True, "updated": True, "status": "DELIVERED", "log_id": log.id}
-
-    if event_type == "email.delivery_delayed":
-        log.error_message = "Resend webhook: email.delivery_delayed (temporary delay)"
         db.commit()
         return {"ok": True, "updated": True, "status": log.status, "log_id": log.id}
 
-    if event_type == "email.bounced":
-        bounce_info = data.get("bounce") if isinstance(data.get("bounce"), dict) else {}
-        reason = (bounce_info.get("message") or "").strip() if bounce_info else ""
-        log.status = "FAILED"
-        log.error_message = (
-            f"Resend webhook: email.bounced ({reason})"
-            if reason
-            else "Resend webhook: email.bounced"
-        )[:500]
+    if event_type == "email.delivery_delayed":
+        if log.status not in ("DELIVERED", "FAILED"):
+            log.error_message = "Resend webhook: email.delivery_delayed (temporary delay)"
         db.commit()
-        return {"ok": True, "updated": True, "status": "FAILED", "log_id": log.id}
+        return {"ok": True, "updated": True, "status": log.status, "log_id": log.id}
 
-    if event_type == "email.complained":
+    if event_type in ("email.bounced", "email.failed", "email.complained"):
+        if event_type == "email.bounced":
+            bounce_info = data.get("bounce") if isinstance(data.get("bounce"), dict) else {}
+            reason = (bounce_info.get("message") or "").strip() if bounce_info else ""
+            msg = f"Resend webhook: email.bounced ({reason})" if reason else "Resend webhook: email.bounced"
+        elif event_type == "email.failed":
+            failed_info = data.get("failed") if isinstance(data.get("failed"), dict) else {}
+            reason = (failed_info.get("reason") or "").strip() if failed_info else ""
+            msg = f"Resend webhook: email.failed ({reason})" if reason else "Resend webhook: email.failed"
+        else:
+            msg = "Resend webhook: email.complained (spam complaint)"
         log.status = "FAILED"
-        log.error_message = "Resend webhook: email.complained (spam complaint)"
+        log.error_message = msg[:500]
         db.commit()
         return {"ok": True, "updated": True, "status": "FAILED", "log_id": log.id}
 
@@ -1390,67 +1637,348 @@ def dispatch_faculty_allocation_emails_background(
     _EMAIL_EXECUTOR.submit(_worker)
 
 
+def _build_approved_email_content(
+    team: Team,
+    member: TeamMember,
+    faculty_name: str,
+    event_name: str,
+    org_name: str,
+) -> tuple[str, str, str]:
+    members_sorted = sorted(team.members, key=lambda m: m.member_order)
+    leader = next((m for m in members_sorted if m.is_leader), members_sorted[0] if members_sorted else member)
+    leader_name = leader.student_name if leader else member.student_name
+    member_lines_text = "\n".join(
+        f"- {m.student_name} ({m.registration_number})" for m in members_sorted
+    )
+    member_items_html = "".join(
+        f"<li>{html.escape(m.student_name)} (<code>{html.escape(m.registration_number)}</code>)</li>"
+        for m in members_sorted
+    )
+    subject = f"Congratulations! Your Team Has Been Approved – {event_name}"
+    text_body = (
+        f"Dear {member.student_name},\n\n"
+        "Congratulations!\n\n"
+        f"We are pleased to inform you that your team has been APPROVED by the faculty for {event_name}.\n\n"
+        "YOUR TEAM DETAILS\n\n"
+        f"Team Name: {team.team_number}\n"
+        f"Team ID: {team.team_number}\n"
+        f"Team Leader: {leader_name}\n"
+        "Team Members:\n"
+        f"{member_lines_text}\n\n"
+        f"Registration ID: {member.registration_number}\n\n"
+        "APPROVAL STATUS: APPROVED\n\n"
+        "Your team is officially approved to participate.\n\n"
+        "Please stay connected with the organizing team for further announcements, instructions, schedules, and updates.\n\n"
+        "We wish your team all the best!\n\n"
+        "Regards,\n"
+        f"{org_name}\n"
+        "RGMCET\n"
+    )
+    html_body = (
+        f"<div style='font-family:Arial,sans-serif;color:#0f172a;line-height:1.6'>"
+        f"<p>Dear <strong>{html.escape(member.student_name)}</strong>,</p>"
+        f"<p><strong>Congratulations!</strong></p>"
+        f"<p>We are pleased to inform you that your team has been <strong style='color:#047857'>APPROVED</strong> by the faculty ({html.escape(faculty_name)}) for <strong>{html.escape(event_name)}</strong>.</p>"
+        f"<div style='background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:14px;margin:14px 0'>"
+        f"<p style='margin:0 0 8px 0;font-weight:bold'>YOUR TEAM DETAILS</p>"
+        f"<p style='margin:4px 0'><strong>Team Name:</strong> {html.escape(team.team_number)}</p>"
+        f"<p style='margin:4px 0'><strong>Team ID:</strong> {html.escape(team.team_number)}</p>"
+        f"<p style='margin:4px 0'><strong>Team Leader:</strong> {html.escape(leader_name)}</p>"
+        f"<p style='margin:6px 0 4px 0'><strong>Team Members:</strong></p><ul style='margin:4px 0 8px 18px'>{member_items_html}</ul>"
+        f"<p style='margin:4px 0'><strong>Registration ID:</strong> {html.escape(member.registration_number)}</p>"
+        f"<p style='margin:8px 0 0 0'><strong>APPROVAL STATUS:</strong> <span style='color:#047857;font-weight:bold'>APPROVED</span></p>"
+        f"</div>"
+        f"<p>Your team is officially approved to participate.</p>"
+        f"<p>Please stay connected with the organizing team for further announcements, instructions, schedules, and updates.</p>"
+        f"<p>We wish your team all the best!</p>"
+        f"<p>Regards,<br/><strong>{html.escape(org_name)}</strong><br/>RGMCET</p>"
+        f"</div>"
+    )
+    return subject, text_body, html_body
+
+
+def _build_rejected_email_content(
+    team: Team,
+    member: TeamMember,
+    faculty_name: str,
+    rejection_reason: str,
+    event_name: str,
+    org_name: str,
+) -> tuple[str, str, str]:
+    members_sorted = sorted(team.members, key=lambda m: m.member_order)
+    leader = next((m for m in members_sorted if m.is_leader), members_sorted[0] if members_sorted else member)
+    leader_name = leader.student_name if leader else member.student_name
+    member_lines_text = "\n".join(
+        f"- {m.student_name} ({m.registration_number})" for m in members_sorted
+    )
+    member_items_html = "".join(
+        f"<li>{html.escape(m.student_name)} (<code>{html.escape(m.registration_number)}</code>)</li>"
+        for m in members_sorted
+    )
+    cleaned_reason = (rejection_reason or "").strip() or "No reason provided."
+    subject = f"Update on Your Team Registration – {event_name}"
+    text_body = (
+        f"Dear {member.student_name},\n\n"
+        f"Thank you for registering for {event_name}.\n\n"
+        "After reviewing your team registration, we regret to inform you that your team has NOT BEEN APPROVED by the faculty.\n\n"
+        "YOUR TEAM DETAILS\n\n"
+        f"Team Name: {team.team_number}\n"
+        f"Team ID: {team.team_number}\n"
+        f"Team Leader: {leader_name}\n"
+        "Team Members:\n"
+        f"{member_lines_text}\n\n"
+        "REGISTRATION STATUS: REJECTED\n\n"
+        "FACULTY REJECTION REASON:\n\n"
+        f"{cleaned_reason}\n\n"
+        "We request you to review the reason mentioned above.\n\n"
+        "Thank you for your interest and participation.\n\n"
+        "Regards,\n"
+        f"{org_name}\n"
+        "RGMCET\n"
+    )
+    html_body = (
+        f"<div style='font-family:Arial,sans-serif;color:#0f172a;line-height:1.6'>"
+        f"<p>Dear <strong>{html.escape(member.student_name)}</strong>,</p>"
+        f"<p>Thank you for registering for <strong>{html.escape(event_name)}</strong>.</p>"
+        f"<p>After reviewing your team registration, we regret to inform you that your team has <strong style='color:#b91c1c'>NOT BEEN APPROVED</strong> by the faculty ({html.escape(faculty_name)}).</p>"
+        f"<div style='background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:14px;margin:14px 0'>"
+        f"<p style='margin:0 0 8px 0;font-weight:bold'>YOUR TEAM DETAILS</p>"
+        f"<p style='margin:4px 0'><strong>Team Name:</strong> {html.escape(team.team_number)}</p>"
+        f"<p style='margin:4px 0'><strong>Team ID:</strong> {html.escape(team.team_number)}</p>"
+        f"<p style='margin:4px 0'><strong>Team Leader:</strong> {html.escape(leader_name)}</p>"
+        f"<p style='margin:6px 0 4px 0'><strong>Team Members:</strong></p><ul style='margin:4px 0 8px 18px'>{member_items_html}</ul>"
+        f"<p style='margin:8px 0 0 0'><strong>REGISTRATION STATUS:</strong> <span style='color:#b91c1c;font-weight:bold'>REJECTED</span></p>"
+        f"</div>"
+        f"<div style='background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px;margin:14px 0'>"
+        f"<p style='margin:0 0 6px 0;font-weight:bold;color:#991b1b'>FACULTY REJECTION REASON:</p>"
+        f"<p style='margin:0;color:#7f1d1d'>{html.escape(cleaned_reason)}</p>"
+        f"</div>"
+        f"<p>We request you to review the reason mentioned above.</p>"
+        f"<p>Thank you for your interest and participation.</p>"
+        f"<p>Regards,<br/><strong>{html.escape(org_name)}</strong><br/>RGMCET</p>"
+        f"</div>"
+    )
+    return subject, text_body, html_body
+
+
+def enqueue_team_approval_emails(
+    db: Session,
+    team: Team,
+    faculty_name: str,
+    approval_status: str,
+    rejection_reason: str | None = None,
+) -> list[EmailLog]:
+    """Create idempotent PostgreSQL-queued EmailLog entries for every member of a team."""
+    decision = "APPROVED" if approval_status == "APPROVED" else "REJECTED"
+    notification_type = f"TEAM_{decision}"
+    event_name = (os.getenv("EVENT_NAME") or settings.EVENT_NAME or "Assignment Team Registration").strip()
+    org_name = (os.getenv("ORGANIZING_TEAM_NAME") or settings.ORGANIZING_TEAM_NAME or "Department of CSE").strip()
+    alloc_ver = int(getattr(team, "allocation_version", 1) or 1)
+
+    created_or_existing: list[EmailLog] = []
+    for member in sorted(team.members, key=lambda m: m.member_order):
+        addr = _resolve_member_email(member)
+        if not VALID_EMAIL_RE.match(addr):
+            continue
+        idem_key = f"{notification_type}:team:{team.id}:ver:{alloc_ver}:member:{member.id}"
+        existing = (
+            db.query(EmailLog)
+            .filter(EmailLog.idempotency_key == idem_key)
+            .first()
+        )
+        if existing is not None:
+            created_or_existing.append(existing)
+            continue
+
+        if decision == "APPROVED":
+            subject, text_body, html_body = _build_approved_email_content(
+                team, member, faculty_name, event_name, org_name
+            )
+        else:
+            subject, text_body, html_body = _build_rejected_email_content(
+                team, member, faculty_name, rejection_reason or "", event_name, org_name
+            )
+
+        log = EmailLog(
+            team_id=team.id,
+            team_member_id=member.id,
+            student_id=member.student_id,
+            notification_type=notification_type,
+            approval_decision=decision,
+            idempotency_key=idem_key,
+            recipient_name=member.student_name,
+            recipient_email=addr,
+            subject=subject[:255],
+            payload_json=json.dumps({"subject": subject, "text": text_body, "html": html_body}),
+            primary_provider="RESEND",
+            fallback_provider=None,
+            status="PENDING",
+            attempts=0,
+            max_attempts=int(settings.EMAIL_MAX_RETRIES or 5),
+        )
+        db.add(log)
+        created_or_existing.append(log)
+
+    db.commit()
+    return created_or_existing
+
+
+def process_pending_email_queue(
+    batch_size: int = 25,
+    send_fn: Callable[[EmailMessage], None] | None = None,
+) -> dict:
+    """Process due PENDING email jobs from PostgreSQL with controlled concurrency and exponential backoff."""
+    db = SessionLocal()
+    sent_count = 0
+    failed_count = 0
+    requeued_count = 0
+    try:
+        eff = get_effective_email_config(db)
+        if send_fn is None and not eff["resend_configured"]:
+            return {"processed": 0, "sent": 0, "requeued": 0, "failed": 0}
+
+        now = datetime.now(timezone.utc)
+        due_logs = (
+            db.query(EmailLog)
+            .filter(
+                EmailLog.status == "PENDING",
+                EmailLog.payload_json.isnot(None),
+                (EmailLog.next_retry_at.is_(None)) | (EmailLog.next_retry_at <= now),
+            )
+            .order_by(EmailLog.created_at.asc(), EmailLog.id.asc())
+            .limit(batch_size)
+            .all()
+        )
+        if not due_logs:
+            return {"processed": 0, "sent": 0, "requeued": 0, "failed": 0}
+
+        claimed_ids: list[int] = []
+        for log in due_logs:
+            log.status = "SENDING"
+            claimed_ids.append(log.id)
+        db.commit()
+
+        from_email = eff.get("from_email") or "noreply@college.edu"
+        from_name = eff.get("from_name") or "Assignment Team Registration Portal"
+        from_header = formataddr((from_name, from_email))
+
+        for log_id in claimed_ids:
+            row = db.query(EmailLog).filter(EmailLog.id == log_id).first()
+            if row is None:
+                continue
+            try:
+                data = json.loads(row.payload_json or "{}")
+                msg = EmailMessage()
+                msg["Subject"] = data.get("subject") or row.subject
+                msg["From"] = from_header
+                msg["To"] = row.recipient_email
+                msg.set_content(data.get("text") or "")
+                if data.get("html"):
+                    msg.add_alternative(data["html"], subtype="html")
+
+                if send_fn is not None:
+                    send_fn(msg)
+                    provider_msg_id = None
+                else:
+                    provider_msg_id = _dispatch_via_resend(msg, eff)
+
+                row.attempts += 1
+                row.provider_used = "RESEND"
+                if provider_msg_id:
+                    row.provider_message_id = provider_msg_id
+                row.status = "SENT"
+                row.sent_at = datetime.now(timezone.utc)
+                row.error_message = None
+                row.next_retry_at = None
+                db.commit()
+                sent_count += 1
+            except Exception as exc:
+                row.attempts += 1
+                max_att = int(row.max_attempts or settings.EMAIL_MAX_RETRIES or 5)
+                row.error_message = str(exc)[:500]
+                if row.attempts >= max_att:
+                    row.status = "FAILED"
+                    row.next_retry_at = None
+                    failed_count += 1
+                else:
+                    backoff_sec = min(15 * (2 ** (row.attempts - 1)), 900)
+                    row.status = "PENDING"
+                    row.next_retry_at = datetime.now(timezone.utc) + timedelta(seconds=backoff_sec)
+                    requeued_count += 1
+                db.commit()
+                # Brief pacing between sends to respect Resend per-second limits
+                time.sleep(0.15)
+        return {
+            "processed": len(claimed_ids),
+            "sent": sent_count,
+            "requeued": requeued_count,
+            "failed": failed_count,
+        }
+    finally:
+        db.close()
+
+
+def recover_stale_email_jobs() -> int:
+    """Reset stale SENDING jobs back to PENDING after a server restart."""
+    db = SessionLocal()
+    try:
+        stale_cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
+        stale = (
+            db.query(EmailLog)
+            .filter(EmailLog.status == "SENDING", EmailLog.updated_at <= stale_cutoff)
+            .all()
+        )
+        for row in stale:
+            row.status = "PENDING"
+            row.next_retry_at = None
+        if stale:
+            db.commit()
+        return len(stale)
+    except Exception:
+        db.rollback()
+        return 0
+    finally:
+        db.close()
+
+
 def dispatch_team_approval_emails_background(
     team_id: int,
     faculty_name: str,
     approval_status: str,
     rejection_reason: str | None = None,
 ) -> None:
-    """Send non-blocking Resend notification to all team members on approval or rejection."""
+    """Queue idempotent Resend notification emails in PostgreSQL and dispatch asynchronously."""
     if not _parse_bool_env("EMAIL_AUTO_SEND_ENABLED", settings.EMAIL_AUTO_SEND_ENABLED):
         return
 
     def _worker() -> None:
         db = SessionLocal()
         try:
-            eff = get_effective_email_config(db)
-            if not eff["resend_configured"]:
-                return
             team = (
                 db.query(Team)
-                .options(joinedload(Team.members))
+                .options(joinedload(Team.members).joinedload(TeamMember.student))
                 .filter(Team.id == team_id)
                 .first()
             )
             if team is None:
                 return
-            from_email = eff.get("from_email") or "noreply@college.edu"
-            from_name = eff.get("from_name") or "Assignment Team Registration Portal"
-            from_header = formataddr((from_name, from_email))
-            status_word = "Approved" if approval_status == "APPROVED" else "Rejected"
-            subject = f"Team {team.team_number} {status_word} by Faculty"
-            reason_line = (
-                f"\nRejection Reason: {rejection_reason}\n"
-                if approval_status == "REJECTED" and rejection_reason
-                else ""
+            enqueue_team_approval_emails(
+                db,
+                team,
+                faculty_name,
+                approval_status,
+                rejection_reason,
             )
-            for member in sorted(team.members, key=lambda m: m.member_order):
-                addr = (member.email or "").strip().lower()
-                if not VALID_EMAIL_RE.match(addr):
-                    continue
-                msg = EmailMessage()
-                msg["Subject"] = subject
-                msg["From"] = from_header
-                msg["To"] = addr
-                msg.set_content(
-                    f"Dear {member.student_name},\n\n"
-                    f"Your team ({team.team_number}) has been {status_word.lower()} by Faculty: {faculty_name}.\n"
-                    f"Approval Status: {approval_status}\n"
-                    f"{reason_line}\n"
-                    "Regards,\nAssignment Team Registration Portal\nCollege Administration\n"
-                )
-                try:
-                    _dispatch_via_resend(msg, eff)
-                except Exception:
-                    logger.warning(
-                        "Approval notification email failed for %s (team %s)",
-                        addr,
-                        team.team_number,
-                    )
         except Exception:
-            logger.exception("Background approval email failed for team %s", team_id)
+            logger.exception("Failed to enqueue approval email for team %s", team_id)
+            return
         finally:
             db.close()
+
+        try:
+            process_pending_email_queue(batch_size=25)
+        except Exception:
+            logger.exception("Background approval email queue worker failed for team %s", team_id)
 
     _EMAIL_EXECUTOR.submit(_worker)
 

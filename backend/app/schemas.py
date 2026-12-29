@@ -446,6 +446,8 @@ class EmailLogItem(BaseModel):
     team_id: int
     team_number: str | None = None
     team_member_id: int
+    notification_type: str = "TEAM_REGISTRATION"
+    approval_decision: str | None = None
     recipient_name: str
     recipient_email: str
     subject: str
@@ -500,6 +502,8 @@ class AdminEmailOverviewResponse(BaseModel):
     accepted_count: int = 0
     delivered_count: int = 0
     bounced_count: int = 0
+    complained_count: int = 0
+    retry_count: int = 0
     failed_count: int
     pending_count: int
     total: int = 0

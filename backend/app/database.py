@@ -69,13 +69,13 @@ def ensure_email_schema(target_engine=None) -> None:
     """Idempotently create email tables if missing and add any missing Resend/email columns."""
     eng = target_engine or engine
     import_all_models()
-    from app.models import EmailLog, SystemEmailSetting
+    from app.models import EmailLog, EmailWebhookEvent, SystemEmailSetting
 
     try:
         with eng.begin() as conn:
             Base.metadata.create_all(
                 bind=conn,
-                tables=[EmailLog.__table__, SystemEmailSetting.__table__],
+                tables=[EmailLog.__table__, EmailWebhookEvent.__table__, SystemEmailSetting.__table__],
                 checkfirst=True,
             )
             insp = inspect(conn)
@@ -91,6 +91,13 @@ def ensure_email_schema(target_engine=None) -> None:
                     "last_webhook_event_id": "VARCHAR(120)",
                     "last_webhook_event_type": "VARCHAR(50)",
                     "last_webhook_at": "TIMESTAMP WITH TIME ZONE" if eng.dialect.name == "postgresql" else "DATETIME",
+                    "student_id": "INTEGER REFERENCES students(id) ON DELETE SET NULL",
+                    "notification_type": "VARCHAR(40) NOT NULL DEFAULT 'TEAM_REGISTRATION'",
+                    "approval_decision": "VARCHAR(20)",
+                    "idempotency_key": "VARCHAR(160)",
+                    "payload_json": "TEXT",
+                    "next_retry_at": "TIMESTAMP WITH TIME ZONE" if eng.dialect.name == "postgresql" else "DATETIME",
+                    "max_attempts": "INTEGER NOT NULL DEFAULT 5",
                 }
                 for col_name, ddl in email_col_ddls.items():
                     if col_name not in existing_email_cols:

@@ -1353,6 +1353,8 @@ def update_admin_email_config(
 @router.get("/emails", response_model=AdminEmailOverviewResponse)
 def list_email_logs(
     delivery_status: str | None = Query(default=None, alias="status"),
+    notification_type: str | None = Query(default=None),
+    approval_decision: str | None = Query(default=None),
     team_id: int | None = Query(default=None),
     search: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
@@ -1361,18 +1363,29 @@ def list_email_logs(
     db: Session = Depends(get_db),
 ):
     try:
-        query = db.query(EmailLog).options(joinedload(EmailLog.team))
+        query = db.query(EmailLog).options(
+            joinedload(EmailLog.team), joinedload(EmailLog.member)
+        )
         if delivery_status and delivery_status.strip():
             query = query.filter(EmailLog.status == delivery_status.strip().upper())
+        if notification_type and notification_type.strip():
+            query = query.filter(
+                EmailLog.notification_type == notification_type.strip().upper()
+            )
+        if approval_decision and approval_decision.strip():
+            query = query.filter(
+                EmailLog.approval_decision == approval_decision.strip().upper()
+            )
         if team_id is not None:
             query = query.filter(EmailLog.team_id == team_id)
         if search and search.strip():
             term = f"%{search.strip()}%"
-            query = query.filter(
+            query = query.outerjoin(TeamMember, EmailLog.team_member_id == TeamMember.id).filter(
                 (EmailLog.recipient_email.ilike(term))
                 | (EmailLog.recipient_name.ilike(term))
                 | (EmailLog.subject.ilike(term))
                 | (EmailLog.status.ilike(term))
+                | (TeamMember.registration_number.ilike(term))
             )
 
         total = query.count()
@@ -1402,6 +1415,16 @@ def list_email_logs(
                 func.sum(
                     case((EmailLog.last_webhook_event_type == "email.bounced", 1), else_=0)
                 ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case((EmailLog.last_webhook_event_type == "email.complained", 1), else_=0)
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((EmailLog.attempts > 1, EmailLog.attempts - 1), else_=0)),
                 0,
             ),
             func.coalesce(func.sum(case((EmailLog.status == "FAILED", 1), else_=0)), 0),
@@ -1444,8 +1467,10 @@ def list_email_logs(
         accepted_count=int(agg[2] or 0),
         delivered_count=int(agg[3] or 0),
         bounced_count=int(agg[4] or 0),
-        failed_count=int(agg[5] or 0),
-        pending_count=int(agg[6] or 0),
+        complained_count=int(agg[5] or 0),
+        retry_count=int(agg[6] or 0),
+        failed_count=int(agg[7] or 0),
+        pending_count=int(agg[8] or 0),
         total=total,
         page=page,
         page_size=page_size,
@@ -1458,13 +1483,15 @@ def list_email_logs(
         reply_to_email=cfg["reply_to_email"],
         domain_verification_warning=cfg.get("domain_verification_warning"),
         primary_provider="RESEND",
-        last_successful_at=agg[7],
+        last_successful_at=agg[9],
         logs=[
             EmailLogItem(
                 id=l.id,
                 team_id=l.team_id,
                 team_number=l.team.team_number if l.team else None,
                 team_member_id=l.team_member_id,
+                notification_type=getattr(l, "notification_type", "TEAM_REGISTRATION") or "TEAM_REGISTRATION",
+                approval_decision=getattr(l, "approval_decision", None),
                 recipient_name=l.recipient_name,
                 recipient_email=l.recipient_email,
                 subject=l.subject,
