@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
   ChevronLeft,
@@ -18,6 +18,7 @@ import {
 import { useAuth } from '../context/AuthContext'
 import BrandLogos from './BrandLogos'
 import Footer from './Footer'
+import { AdminDashboardSkeleton } from './Skeletons'
 
 const ADMIN_NAV_ITEMS = [
   {
@@ -71,7 +72,7 @@ const ADMIN_NAV_ITEMS = [
 ]
 
 export default function AdminLayout() {
-  const { user, logout } = useAuth()
+  const { user, loading, logout } = useAuth()
   const navigate = useNavigate()
 
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -306,7 +307,9 @@ export default function AdminLayout() {
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         <main className="flex-1">
-          <Outlet />
+          <Suspense fallback={<AdminDashboardSkeleton />}>
+            {loading || !user ? <AdminDashboardSkeleton /> : <Outlet />}
+          </Suspense>
         </main>
         <Footer />
       </div>

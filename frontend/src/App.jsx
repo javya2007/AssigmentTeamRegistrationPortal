@@ -50,7 +50,9 @@ function PublicLayout() {
     <div className="min-h-screen flex flex-col bg-[#F5F7FC]">
       <Navbar />
       <main className="flex-1">
-        <Outlet />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <Outlet />
+        </Suspense>
       </main>
       <Footer />
     </div>
@@ -62,8 +64,7 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <TeamDraftProvider>
-          <Suspense fallback={<RouteLoadingFallback />}>
-            <Routes>
+          <Routes>
             {/* Public Routes (Top Navbar Layout) */}
             <Route element={<PublicLayout />}>
               <Route path="/" element={<Navigate to="/login" replace />} />
@@ -166,8 +167,7 @@ export default function App() {
             </Route>
 
             <Route path="*" element={<Navigate to="/login" replace />} />
-            </Routes>
-          </Suspense>
+          </Routes>
         </TeamDraftProvider>
       </AuthProvider>
     </BrowserRouter>

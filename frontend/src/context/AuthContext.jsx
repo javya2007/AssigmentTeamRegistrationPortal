@@ -16,10 +16,59 @@ import {
 
 const AuthContext = createContext(null)
 
+const CACHED_USER_KEY = 'portal_cached_user'
+
 const DEFAULT_PORTAL_STATUS = {
   portal_status: 'RUNNING',
   available: true,
   message: null,
+}
+
+function readCachedUserForToken(token) {
+  if (!token) return null
+  try {
+    const raw = window.sessionStorage?.getItem(CACHED_USER_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || !parsed.role || !parsed.identifier) return null
+    const parts = token.split('.')
+    if (parts.length !== 3) return null
+    const payload = JSON.parse(
+      atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))
+    )
+    if (
+      payload?.role === parsed.role &&
+      payload?.sub &&
+      String(payload.sub).toLowerCase() === String(parsed.identifier).toLowerCase()
+    ) {
+      return parsed
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function writeCachedUser(userObj) {
+  try {
+    if (!userObj) {
+      window.sessionStorage?.removeItem(CACHED_USER_KEY)
+      return
+    }
+    window.sessionStorage?.setItem(
+      CACHED_USER_KEY,
+      JSON.stringify({
+        role: userObj.role,
+        user_id: userObj.user_id,
+        identifier: userObj.identifier,
+        name: userObj.name,
+        has_submitted_team: Boolean(userObj.has_submitted_team),
+        must_change_password: Boolean(userObj.must_change_password),
+      })
+    )
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function clearAllTeamDrafts() {
@@ -41,8 +90,9 @@ function clearAllTeamDrafts() {
 }
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const initialUser = useMemo(() => readCachedUserForToken(getAuthToken()), [])
+  const [user, setUser] = useState(initialUser)
+  const [loading, setLoading] = useState(() => Boolean(getAuthToken()) && !initialUser)
   const [authError, setAuthError] = useState('')
   const [portalStatus, setPortalStatus] = useState(DEFAULT_PORTAL_STATUS)
   const lastStatusCheckRef = useRef(0)
@@ -65,6 +115,7 @@ export function AuthProvider({ children }) {
   const refreshSession = useCallback(async () => {
     const token = getAuthToken()
     if (!token) {
+      writeCachedUser(null)
       setUser(null)
       setAuthError('')
       setLoading(false)
@@ -76,12 +127,14 @@ export function AuthProvider({ children }) {
         api.getMe(),
         checkPortalStatus(),
       ])
+      writeCachedUser(me)
       setUser(me)
       setAuthError('')
       return me
     } catch (err) {
       if (err?.status === 401 || err?.status === 403) {
         clearAuthSession()
+        writeCachedUser(null)
         setUser(null)
         setAuthError('')
       } else if (
@@ -110,6 +163,7 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const handleUnauthorized = () => {
       clearAuthSession()
+      writeCachedUser(null)
       setUser(null)
     }
     const handleMaintenance = (evt) => {
@@ -136,6 +190,7 @@ export function AuthProvider({ children }) {
     if (res.access_token) {
       setAuthSession(res.access_token, 'student')
     }
+    writeCachedUser(res.user)
     setUser(res.user)
     setPortalStatus(DEFAULT_PORTAL_STATUS)
     return res.user
@@ -147,6 +202,7 @@ export function AuthProvider({ children }) {
     if (res.access_token) {
       setAuthSession(res.access_token, 'admin')
     }
+    writeCachedUser(res.user)
     setUser(res.user)
     return res.user
   }, [])
@@ -157,6 +213,7 @@ export function AuthProvider({ children }) {
     if (res.access_token) {
       setAuthSession(res.access_token, 'faculty')
     }
+    writeCachedUser(res.user)
     setUser(res.user)
     return res.user
   }, [])
@@ -168,6 +225,7 @@ export function AuthProvider({ children }) {
         newPassword,
         confirmPassword
       )
+      writeCachedUser(updatedUser)
       setUser(updatedUser)
       return updatedUser
     },
@@ -179,6 +237,7 @@ export function AuthProvider({ children }) {
       await api.logout()
     } finally {
       clearAuthSession()
+      writeCachedUser(null)
       clearAllTeamDrafts()
       setUser(null)
     }

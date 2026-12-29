@@ -1,6 +1,7 @@
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import { getAuthToken } from '../services/api'
 import { AdminDashboardSkeleton, PageSessionSkeleton } from './Skeletons'
 
 const DEFAULT_MAINTENANCE_MSG =
@@ -10,7 +11,9 @@ export function StudentRoute({ children, requireNoTeam = false }) {
   const { user, loading, portalStatus, refreshSession } = useAuth()
   const location = useLocation()
 
-  if (loading) return <PageSessionSkeleton />
+  if (loading) {
+    return getAuthToken('student') ? children : <PageSessionSkeleton />
+  }
 
   if (portalStatus && !portalStatus.available) {
     return (
@@ -63,7 +66,9 @@ export function AdminRoute({ children }) {
   const { user, loading } = useAuth()
   const location = useLocation()
 
-  if (loading) return <AdminDashboardSkeleton />
+  if (loading) {
+    return getAuthToken('admin') ? children : <AdminDashboardSkeleton />
+  }
 
   if (!user || user.role !== 'admin') {
     return <Navigate to="/admin/login" state={{ from: location }} replace />
@@ -76,7 +81,9 @@ export function FacultyRoute({ children }) {
   const { user, loading } = useAuth()
   const location = useLocation()
 
-  if (loading) return <PageSessionSkeleton />
+  if (loading) {
+    return getAuthToken('faculty') ? children : <PageSessionSkeleton />
+  }
 
   if (!user || user.role !== 'faculty') {
     return <Navigate to="/faculty/login" state={{ from: location }} replace />

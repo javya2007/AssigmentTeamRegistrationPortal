@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   CalendarCheck,
@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../context/AuthContext'
 import BrandLogos from './BrandLogos'
 import Footer from './Footer'
+import { PageSessionSkeleton } from './Skeletons'
 
 const NAV_ITEMS = [
   { to: '/faculty/assigned-teams', label: 'My Assigned Teams', icon: Users },
@@ -26,7 +27,7 @@ const NAV_ITEMS = [
 ]
 
 export default function FacultyLayout() {
-  const { user, logout } = useAuth()
+  const { user, loading, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -213,7 +214,9 @@ export default function FacultyLayout() {
         </header>
 
         <main className="flex-1">
-          <Outlet />
+          <Suspense fallback={<PageSessionSkeleton />}>
+            {loading || !user ? <PageSessionSkeleton /> : <Outlet />}
+          </Suspense>
         </main>
 
         <Footer />

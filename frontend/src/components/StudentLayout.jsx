@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   BookOpenCheck,
@@ -17,9 +17,10 @@ import {
 import { useAuth } from '../context/AuthContext'
 import BrandLogos from './BrandLogos'
 import Footer from './Footer'
+import { PageSessionSkeleton } from './Skeletons'
 
 export default function StudentLayout() {
-  const { user, logout } = useAuth()
+  const { user, loading, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -228,7 +229,9 @@ export default function StudentLayout() {
         </header>
 
         <main className="flex-1 min-w-0">
-          <Outlet />
+          <Suspense fallback={<PageSessionSkeleton />}>
+            {loading || !user ? <PageSessionSkeleton /> : <Outlet />}
+          </Suspense>
         </main>
 
         <Footer />
