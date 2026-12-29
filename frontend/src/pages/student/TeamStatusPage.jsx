@@ -1229,18 +1229,27 @@ export default function TeamStatusPage() {
             )
           })()}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
-            <p className="text-xs sm:text-sm text-slate-500">
-              Proceed to select your team&apos;s Faculty Guide.
-            </p>
-            <Link
-              to="/faculty-guide"
-              className="btn-primary py-2.5 px-6 text-sm"
-            >
-              Next
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
+          {(() => {
+            const isFacultyApproved =
+              Boolean(team.faculty_allocation) &&
+              (team.approval_status || '').toUpperCase() === 'APPROVED'
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
+                {!isFacultyApproved && (
+                  <p className="text-xs sm:text-sm text-slate-500">
+                    Proceed to select your team&apos;s Faculty Guide.
+                  </p>
+                )}
+                <Link
+                  to="/faculty-guide"
+                  className={`btn-primary py-2.5 px-6 text-sm ${isFacultyApproved ? 'ml-auto' : ''}`}
+                >
+                  Next
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+            )
+          })()}
         </div>
       </div>
 

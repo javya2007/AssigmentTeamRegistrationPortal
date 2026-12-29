@@ -386,14 +386,19 @@ export default function FacultyDashboardPage() {
     const q = deferredTeamSearch.trim().toLowerCase()
     const secondYearAccepted = Boolean(countValidation?.second_year?.already_final_accepted)
     const thirdYearAccepted = Boolean(countValidation?.third_year?.already_final_accepted)
+    const seenIds = new Set()
     return yearFilteredTeams.filter((team) => {
+      if (seenIds.has(team.team_id)) return false
+      seenIds.add(team.team_id)
       const teamApproval = (team.approval_status || 'PENDING').toUpperCase()
       const teamYear = team.academic_year || 'Unclassified'
       const yearFinalized =
         (teamYear === 'Second Year' && secondYearAccepted) ||
         (teamYear === 'Third Year' && thirdYearAccepted)
-      if (approvalTab === 'ALL' && yearFinalized && teamApproval !== 'APPROVED') {
-        return false
+      if (yearFinalized && (approvalTab === 'ALL' || approvalTab === 'APPROVED')) {
+        if (!team.is_final_accepted || teamApproval !== 'APPROVED') {
+          return false
+        }
       }
       if (approvalTab !== 'ALL' && teamApproval !== approvalTab) return false
       if (sizeFilter && String(team.team_size) !== sizeFilter) return false
@@ -2229,71 +2234,6 @@ export default function FacultyDashboardPage() {
             </table>
           </div>
         )}
-
-        {/* Separate Final Accepted Second Year (25CSE) & Third Year (24CSE) Sections */}
-        {[
-          { year: 'Second Year', label: 'Final Accepted Second Year Teams (25CSE)' },
-          { year: 'Third Year', label: 'Final Accepted Third Year Teams (24CSE)' },
-        ]
-          .filter(({ year }) => !academicYearFilter || year === academicYearFilter)
-          .map(({ year, label }) => {
-          const acceptedForYear = teams.filter(
-            (t) =>
-              t.is_final_accepted &&
-              (t.approval_status || '').toUpperCase() === 'APPROVED' &&
-              (t.academic_year || 'Unclassified') === year
-          )
-          if (acceptedForYear.length === 0) return null
-          return (
-            <div key={year} className="space-y-2.5 pt-2">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-extrabold text-emerald-800 flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4" />
-                  {label} ({acceptedForYear.length})
-                </h3>
-              </div>
-              <div className="overflow-x-auto rounded-2xl border border-emerald-200 bg-white shadow-xs">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-xs sm:text-sm">
-                  <thead className="bg-emerald-800 text-white">
-                    <tr className="text-xs font-bold uppercase tracking-wider">
-                      <th className="px-4 py-2.5">S.No</th>
-                      <th className="px-4 py-2.5">Team ID</th>
-                      <th className="px-4 py-2.5">Team Leader Name</th>
-                      <th className="px-4 py-2.5">Team Size</th>
-                      <th className="px-4 py-2.5 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 bg-white">
-                    {acceptedForYear.map((team, idx) => (
-                      <tr key={team.team_id} className="hover:bg-emerald-50/40">
-                        <td className="px-4 py-2.5 font-bold text-[#010D47]">{idx + 1}</td>
-                        <td className="px-4 py-2.5 font-mono font-bold text-[#010D47]">
-                          {team.team_number}
-                        </td>
-                        <td className="px-4 py-2.5 font-semibold text-slate-900">
-                          {team.leader_name}
-                        </td>
-                        <td className="px-4 py-2.5 font-semibold text-slate-700">
-                          {team.team_size} Members
-                        </td>
-                        <td className="px-4 py-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setDetailModalTeam(team)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#010D47] px-3 py-1.5 text-xs font-bold text-[#00FFFF] hover:bg-[#021670] transition cursor-pointer"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            View Team Details
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )
-        })}
 
         {detailModalTeam && (() => {
           const team = teams.find((t) => t.team_id === detailModalTeam.team_id) || detailModalTeam
