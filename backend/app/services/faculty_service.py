@@ -107,6 +107,48 @@ def _compute_faculty_counts_map(
     }
 
 
+def _compute_faculty_year_counts_map(
+    db: Session, faculty_ids: list[int] | None = None
+) -> tuple[dict[int, tuple[int, int, int]], dict[int, int]]:
+    """Aggregate (all_years_teams, second_year_teams, third_year_teams) and actual student member counts from PostgreSQL."""
+    team_stmt = (
+        select(
+            FacultyTeamAllocation.faculty_id,
+            func.coalesce(
+                func.sum(case((func.upper(Team.team_number).like("25CSE%"), 1), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((func.upper(Team.team_number).like("24CSE%"), 1), else_=0)),
+                0,
+            ),
+        )
+        .join(Team, Team.id == FacultyTeamAllocation.team_id)
+        .group_by(FacultyTeamAllocation.faculty_id)
+    )
+    if faculty_ids:
+        team_stmt = team_stmt.where(FacultyTeamAllocation.faculty_id.in_(faculty_ids))
+    year_map: dict[int, tuple[int, int, int]] = {}
+    for fid, c_ii, c_iii in db.execute(team_stmt).all():
+        ii = int(c_ii or 0)
+        iii = int(c_iii or 0)
+        year_map[int(fid)] = (ii + iii, ii, iii)
+
+    stu_stmt = (
+        select(
+            FacultyTeamAllocation.faculty_id,
+            func.count(func.distinct(TeamMember.id)),
+        )
+        .join(Team, Team.id == FacultyTeamAllocation.team_id)
+        .join(TeamMember, TeamMember.team_id == Team.id)
+        .group_by(FacultyTeamAllocation.faculty_id)
+    )
+    if faculty_ids:
+        stu_stmt = stu_stmt.where(FacultyTeamAllocation.faculty_id.in_(faculty_ids))
+    students_map = {int(fid): int(cnt or 0) for fid, cnt in db.execute(stu_stmt).all()}
+    return year_map, students_map
+
+
 def _resolve_academic_year_label(student: Student | None, team: Team | None = None) -> str:
     if team is not None:
         team_year, is_known, _ = resolve_team_academic_year(team.team_number)
@@ -533,6 +575,8 @@ def _serialize_faculty_summary(
     fac: Faculty,
     counts: tuple[int, int, int] = (0, 0, 0),
     validation: FacultyCountValidationSummary | None = None,
+    year_counts: tuple[int, int, int] = (0, 0, 0),
+    actual_students: int | None = None,
 ) -> FacultySummaryItem:
     c2_alloc, c3_alloc, c4_alloc = counts
     allocated_teams = c2_alloc + c3_alloc + c4_alloc
@@ -540,7 +584,12 @@ def _serialize_faculty_summary(
     c3 = fac.three_p_teams_count if fac.three_p_teams_count is not None else c3_alloc
     c4 = fac.four_p_teams_count if fac.four_p_teams_count is not None else c4_alloc
     total_teams = c2 + c3 + c4
-    total_students = (2 * c2) + (3 * c3) + (4 * c4)
+    total_students = (
+        actual_students
+        if (actual_students is not None and fac.two_p_teams_count is None and fac.three_p_teams_count is None and fac.four_p_teams_count is None)
+        else (2 * c2) + (3 * c3) + (4 * c4)
+    )
+    all_years_teams, second_year_teams, third_year_teams = year_counts
     max_teams = int(fac.max_teams if fac.max_teams is not None else 4)
     remaining_slots = max(0, max_teams - allocated_teams)
     return FacultySummaryItem(
@@ -563,6 +612,9 @@ def _serialize_faculty_summary(
         four_p_teams=c4,
         total_teams=total_teams,
         total_students=total_students,
+        all_years_teams=all_years_teams,
+        second_year_teams=second_year_teams,
+        third_year_teams=third_year_teams,
         max_teams=max_teams,
         allocated_teams=allocated_teams,
         remaining_slots=remaining_slots,
@@ -679,13 +731,17 @@ def list_faculties(
         query = query.filter(Faculty.status == status_filter.strip())
 
     all_faculties = query.order_by(Faculty.original_serial_number.asc()).all()
-    counts_map = _compute_faculty_counts_map(db, [f.id for f in all_faculties])
+    fac_ids = [f.id for f in all_faculties]
+    counts_map = _compute_faculty_counts_map(db, fac_ids)
+    year_counts_map, students_map = _compute_faculty_year_counts_map(db, fac_ids)
     validation_map = _compute_faculty_validation_map(db, all_faculties)
     items = [
         _serialize_faculty_summary(
             f,
             counts_map.get(f.id, (0, 0, 0)),
             validation_map.get(f.id),
+            year_counts=year_counts_map.get(f.id, (0, 0, 0)),
+            actual_students=students_map.get(f.id, 0),
         )
         for f in all_faculties
     ]
@@ -733,7 +789,13 @@ def get_faculty_details(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Faculty not found.")
 
     counts = _compute_faculty_counts_map(db, [fac.id]).get(fac.id, (0, 0, 0))
-    summary = _serialize_faculty_summary(fac, counts)
+    year_counts_map, students_map = _compute_faculty_year_counts_map(db, [fac.id])
+    summary = _serialize_faculty_summary(
+        fac,
+        counts,
+        year_counts=year_counts_map.get(fac.id, (0, 0, 0)),
+        actual_students=students_map.get(fac.id, 0),
+    )
     from app.services.project_title_service import build_project_title_summary
 
     alloc_query = (
@@ -1782,9 +1844,16 @@ def get_faculty_dashboard_overview(db: Session) -> FacultyDashboardOverview:
             .order_by(Faculty.original_serial_number.asc())
             .all()
         )
-        counts_map = _compute_faculty_counts_map(db, [f.id for f in all_faculties])
+        fac_ids = [f.id for f in all_faculties]
+        counts_map = _compute_faculty_counts_map(db, fac_ids)
+        year_counts_map, students_map = _compute_faculty_year_counts_map(db, fac_ids)
         summaries = [
-            _serialize_faculty_summary(f, counts_map.get(f.id, (0, 0, 0)))
+            _serialize_faculty_summary(
+                f,
+                counts_map.get(f.id, (0, 0, 0)),
+                year_counts=year_counts_map.get(f.id, (0, 0, 0)),
+                actual_students=students_map.get(f.id, 0),
+            )
             for f in all_faculties
         ]
 

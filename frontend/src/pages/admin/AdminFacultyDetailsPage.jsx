@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, BookOpen, Crown, Eye, GraduationCap, Trash2, Users } from 'lucide-react'
 import { api } from '../../services/api'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import AlertBanner from '../../components/AlertBanner'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import { TeamDetailsSkeleton } from '../../components/Skeletons'
@@ -16,9 +17,11 @@ export default function AdminFacultyDetailsPage() {
   const [unallocTeam, setUnallocTeam] = useState(null)
   const [unallocating, setUnallocating] = useState(false)
 
-  const loadDetails = useCallback(async () => {
-    setLoading(true)
-    setError('')
+  const loadDetails = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true)
+      setError('')
+    }
     try {
       const data = await api.getFacultyDetails(
         facultyId,
@@ -26,15 +29,20 @@ export default function AdminFacultyDetailsPage() {
       )
       setFaculty(data)
     } catch (err) {
-      setError(err.message || 'Unable to load faculty details.')
+      if (!silent) setError(err.message || 'Unable to load faculty details.')
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [facultyId, teamSizeFilter])
 
   useEffect(() => {
     loadDetails()
   }, [loadDetails])
+
+  useAutoRefresh(() => loadDetails({ silent: true }), {
+    intervalMs: 12000,
+    enabled: !unallocating,
+  })
 
   const handleConfirmUnallocate = async () => {
     if (!unallocTeam) return
@@ -76,15 +84,26 @@ export default function AdminFacultyDetailsPage() {
           <ArrowLeft className="h-4 w-4" />
           Back to Faculty Management
         </Link>
-        <span
-          className={`rounded-full px-3 py-1 text-xs font-bold ${
-            faculty.status === 'Active'
-              ? 'bg-emerald-100 text-emerald-800'
-              : 'bg-slate-200 text-slate-700'
-          }`}
-        >
-          {faculty.status}
-        </span>
+        <div className="flex items-center gap-2">
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-bold ${
+              faculty.availability_status === 'BLOCKED' || faculty.is_available === false
+                ? 'bg-[#FEE2E2] text-[#991B1B]'
+                : 'bg-[#DCFCE7] text-[#166534]'
+            }`}
+          >
+            {faculty.availability_status || (faculty.is_available === false ? 'BLOCKED' : 'AVAILABLE')}
+          </span>
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-bold ${
+              faculty.status === 'Active'
+                ? 'bg-emerald-100 text-emerald-800'
+                : 'bg-slate-200 text-slate-700'
+            }`}
+          >
+            {faculty.status}
+          </span>
+        </div>
       </div>
 
       {/* Faculty Profile Banner */}
@@ -127,6 +146,42 @@ export default function AdminFacultyDetailsPage() {
                 <p className="mt-1 text-2xl font-black text-[#010D47]">{kpi.val}</p>
               </div>
             ))}
+          </div>
+
+          {/* Academic Year-wise Team Statistics */}
+          <div className="space-y-3">
+            <h2 className="text-sm font-extrabold uppercase tracking-wide text-[#010D47]">
+              Academic Year-wise Team Statistics
+            </h2>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-2xl border border-[#010D47]/15 bg-[#010D47]/5 p-4 text-center">
+                <p className="text-xs font-bold uppercase text-[#010D47]">All Years</p>
+                <p className="mt-1 text-3xl font-black text-[#010D47]">
+                  {faculty.all_years_teams ?? faculty.total_teams ?? 0}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Total allocated teams (both years)
+                </p>
+              </div>
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 text-center">
+                <p className="text-xs font-bold uppercase text-indigo-800">2nd Years</p>
+                <p className="mt-1 text-3xl font-black text-indigo-900">
+                  {faculty.second_year_teams ?? 0}
+                </p>
+                <p className="mt-1 text-[11px] text-indigo-700">
+                  25CSE series allocated teams
+                </p>
+              </div>
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-center">
+                <p className="text-xs font-bold uppercase text-amber-800">3rd Years</p>
+                <p className="mt-1 text-3xl font-black text-amber-900">
+                  {faculty.third_year_teams ?? 0}
+                </p>
+                <p className="mt-1 text-[11px] text-amber-700">
+                  24CSE series allocated teams
+                </p>
+              </div>
+            </div>
           </div>
 
           {/* Academic Subjects & Responsibilities */}

@@ -288,3 +288,51 @@ def test_recover_missing_final_acceptance_and_event_queue_filter(monkeypatch):
         assert len(sent) == 3
         reg_row = db.query(EmailLog).filter(EmailLog.notification_type == "TEAM_REGISTRATION").first()
         assert reg_row.status == "PENDING"
+
+
+def test_faculty_year_wise_counts_consistent_across_list_detail_and_overview():
+    from app.models import Faculty, FacultyTeamAllocation
+    from app.services.faculty_service import (
+        get_faculty_dashboard_overview,
+        get_faculty_details,
+        list_faculties,
+    )
+
+    Session = _setup_db()
+    with Session() as db:
+        s1 = Student(registration_number="25091A0501", name="II Yr 1", date_of_birth=date(2007, 1, 1), password_hash="x", gender="Male", section="A1", year="II Year", email="ii1@rgmcet.edu.in")
+        s2 = Student(registration_number="25091A0502", name="II Yr 2", date_of_birth=date(2007, 1, 2), password_hash="x", gender="Female", section="A1", year="II Year", email="ii2@rgmcet.edu.in")
+        s3 = Student(registration_number="24091A0503", name="III Yr 1", date_of_birth=date(2006, 1, 3), password_hash="x", gender="Male", section="A1", year="III Year", email="iii1@rgmcet.edu.in")
+        s4 = Student(registration_number="24091A0504", name="III Yr 2", date_of_birth=date(2006, 1, 4), password_hash="x", gender="Female", section="A1", year="III Year", email="iii2@rgmcet.edu.in")
+        s5 = Student(registration_number="24091A0505", name="III Yr 3", date_of_birth=date(2006, 1, 5), password_hash="x", gender="Male", section="A1", year="III Year", email="iii3@rgmcet.edu.in")
+        fac = Faculty(faculty_code="FAC888", original_serial_number=88, name="Dr. Year Counts", designation="Professor", department="CSE", status="Active", max_teams=5, ii_year_capacity=2, iii_year_capacity=3, is_eligible_for_selection=True)
+        db.add_all([s1, s2, s3, s4, s5, fac])
+        db.flush()
+
+        t_ii = Team(team_number="25CSE888", group_name="Group A", team_size=2, leader_student_id=s1.id, approval_status="APPROVED", is_locked=True)
+        t_iii = Team(team_number="24CSE888", group_name="Group A", team_size=3, leader_student_id=s3.id, approval_status="PENDING", is_locked=True)
+        db.add_all([t_ii, t_iii])
+        db.flush()
+
+        db.add_all([
+            TeamMember(team_id=t_ii.id, student_id=s1.id, is_leader=True, member_order=1, student_name=s1.name, registration_number=s1.registration_number, gender="Male", section="A1", mobile_number="9811113331", email=s1.email, group_name="Group A", github_url="https://github.com/u1", linkedin_url="https://linkedin.com/in/u1"),
+            TeamMember(team_id=t_ii.id, student_id=s2.id, is_leader=False, member_order=2, student_name=s2.name, registration_number=s2.registration_number, gender="Female", section="A1", mobile_number="9811113332", email=s2.email, group_name="Group A", github_url="https://github.com/u2", linkedin_url="https://linkedin.com/in/u2"),
+            TeamMember(team_id=t_iii.id, student_id=s3.id, is_leader=True, member_order=1, student_name=s3.name, registration_number=s3.registration_number, gender="Male", section="A1", mobile_number="9811113333", email=s3.email, group_name="Group A", github_url="https://github.com/u3", linkedin_url="https://linkedin.com/in/u3"),
+            TeamMember(team_id=t_iii.id, student_id=s4.id, is_leader=False, member_order=2, student_name=s4.name, registration_number=s4.registration_number, gender="Female", section="A1", mobile_number="9811113334", email=s4.email, group_name="Group A", github_url="https://github.com/u4", linkedin_url="https://linkedin.com/in/u4"),
+            TeamMember(team_id=t_iii.id, student_id=s5.id, is_leader=False, member_order=3, student_name=s5.name, registration_number=s5.registration_number, gender="Male", section="A1", mobile_number="9811113335", email=s5.email, group_name="Group A", github_url="https://github.com/u5", linkedin_url="https://linkedin.com/in/u5"),
+            FacultyTeamAllocation(team_id=t_ii.id, faculty_id=fac.id, allocated_by="admin"),
+            FacultyTeamAllocation(team_id=t_iii.id, faculty_id=fac.id, allocated_by="admin"),
+        ])
+        db.commit()
+
+        listed = list_faculties(db)
+        row = next(f for f in listed if f.id == fac.id)
+        detail = get_faculty_details(db, fac.id)
+        ov_row = next(f for f in get_faculty_dashboard_overview(db).faculty_workload if f.id == fac.id)
+
+        for item in (row, detail, ov_row):
+            assert item.all_years_teams == 2
+            assert item.second_year_teams == 1
+            assert item.third_year_teams == 1
+            assert item.total_students == 5
+            assert item.availability_status == "AVAILABLE"

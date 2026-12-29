@@ -1595,6 +1595,9 @@ export default function AdminFacultyPage() {
                         <th className="px-3 py-2.5 text-center">3P</th>
                         <th className="px-3 py-2.5 text-center">4P</th>
                         <th className="px-3 py-2.5 text-center">Teams</th>
+                        <th className="px-3 py-2.5 text-center">All Years</th>
+                        <th className="px-3 py-2.5 text-center">2nd Years</th>
+                        <th className="px-3 py-2.5 text-center">3rd Years</th>
                         <th className="px-3 py-2.5 text-center">Students</th>
                         <th className="px-3 py-2.5">Status</th>
                         <th className="px-3 py-2.5 text-right">Actions</th>
@@ -1672,6 +1675,15 @@ export default function AdminFacultyPage() {
                             <td className="px-3 py-2.5 text-center font-extrabold text-[#010D47]">
                               {rowCounts.total_teams}
                             </td>
+                            <td className="px-3 py-2.5 text-center font-extrabold text-[#010D47]">
+                              {f.all_years_teams ?? rowCounts.total_teams}
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-bold text-indigo-700">
+                              {f.second_year_teams ?? 0}
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-bold text-amber-700">
+                              {f.third_year_teams ?? 0}
+                            </td>
                             <td className="px-3 py-2.5 text-center font-extrabold text-[#FF6600]">
                               {rowCounts.total_students}
                             </td>
@@ -1679,6 +1691,15 @@ export default function AdminFacultyPage() {
                               <div className="flex flex-col gap-1">
                                 <span
                                   className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                    f.availability_status === 'BLOCKED' || f.is_available === false
+                                      ? 'bg-[#FEE2E2] text-[#991B1B]'
+                                      : 'bg-[#DCFCE7] text-[#166534]'
+                                  }`}
+                                >
+                                  {f.availability_status || (f.is_available === false ? 'BLOCKED' : 'AVAILABLE')}
+                                </span>
+                                <span
+                                  className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                     f.status === 'Active'
                                       ? 'bg-emerald-100 text-emerald-800'
                                       : 'bg-slate-200 text-slate-700'
@@ -1835,20 +1856,35 @@ export default function AdminFacultyPage() {
                     </div>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        f.status === 'Active'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-slate-200 text-slate-700'
+                        f.availability_status === 'BLOCKED' || f.is_available === false
+                          ? 'bg-[#FEE2E2] text-[#991B1B]'
+                          : 'bg-[#DCFCE7] text-[#166534]'
                       }`}
                     >
-                      {f.status}
+                      {f.availability_status || (f.is_available === false ? 'BLOCKED' : 'AVAILABLE')}
                     </span>
                   </div>
                   <p className="text-xs text-slate-600">
-                    {f.department} {f.designation ? `• ${f.designation}` : ''} {f.section ? `• Sec ${f.section}` : ''}
+                    {f.email || '—'} {f.department ? `• ${f.department}` : ''}
                   </p>
+                  <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#F5F7FC] p-2 text-center text-xs">
+                    <div>
+                      <span className="block text-[10px] font-bold uppercase text-slate-500">All Years</span>
+                      <strong className="text-[#010D47]">{f.all_years_teams ?? f.total_teams ?? 0}</strong>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] font-bold uppercase text-slate-500">2nd Years</span>
+                      <strong className="text-indigo-700">{f.second_year_teams ?? 0}</strong>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] font-bold uppercase text-slate-500">3rd Years</span>
+                      <strong className="text-amber-700">{f.third_year_teams ?? 0}</strong>
+                    </div>
+                  </div>
                   <div className="flex flex-wrap gap-2 pt-1">
                     <Link to={`/admin/faculty/${f.id}`} className="btn-secondary py-1.5 px-3 text-xs">
-                      Details
+                      <Eye className="h-3.5 w-3.5 text-[#00FFFF]" />
+                      View
                     </Link>
                     <button type="button" onClick={() => openEditFaculty(f)} className="btn-outline py-1.5 px-3 text-xs">
                       Edit
@@ -1874,10 +1910,11 @@ export default function AdminFacultyPage() {
                 <thead className="bg-[#010D47] text-white">
                   <tr className="text-left text-xs font-bold uppercase tracking-wider">
                     <th className="px-3 py-3">S.No</th>
-                    <th className="px-3 py-3">Faculty ID</th>
                     <th className="px-3 py-3">Faculty Name</th>
-                    <th className="px-3 py-3">Dept / Designation</th>
-                    <th className="px-3 py-3">Contact</th>
+                    <th className="px-3 py-3">Email</th>
+                    <th className="px-3 py-3 text-center">All Years</th>
+                    <th className="px-3 py-3 text-center">2nd Years</th>
+                    <th className="px-3 py-3 text-center">3rd Years</th>
                     <th className="px-3 py-3">Status</th>
                     <th className="px-3 py-3 text-right">Actions</th>
                   </tr>
@@ -1885,7 +1922,7 @@ export default function AdminFacultyPage() {
                 <tbody className="divide-y divide-slate-200">
                   {faculties.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-500">
+                      <td colSpan={8} className="px-4 py-8 text-center text-sm text-slate-500">
                         No faculty records match the current filters.
                       </td>
                     </tr>
@@ -1893,32 +1930,38 @@ export default function AdminFacultyPage() {
                     faculties.map((f) => (
                       <tr key={f.id} className="hover:bg-slate-50/70">
                         <td className="px-3 py-3 font-bold text-[#010D47]">{f.original_serial_number}</td>
-                        <td className="px-3 py-3 font-mono text-xs font-bold text-[#010D47]">{f.faculty_code}</td>
-                        <td className="px-3 py-3 font-bold text-slate-900">
-                          <Link to={`/admin/faculty/${f.id}`} className="hover:text-[#FF6600]">
+                        <td className="px-3 py-3">
+                          <Link to={`/admin/faculty/${f.id}`} className="font-bold text-slate-900 hover:text-[#FF6600]">
                             {f.name}
                           </Link>
-                        </td>
-                        <td className="px-3 py-3 text-xs text-slate-600">
-                          <div className="font-semibold text-[#010D47]">{f.department}</div>
-                          <div>{f.designation || '—'}</div>
+                          <div className="text-[11px] text-slate-500">
+                            <span className="font-mono font-semibold text-[#010D47]">{f.faculty_code}</span>
+                            {f.department ? ` • ${f.department}` : ''}
+                            {f.designation ? ` • ${f.designation}` : ''}
+                          </div>
                         </td>
                         <td className="px-3 py-3 text-xs text-slate-600">
                           <div>{f.email || '—'}</div>
-                          <div className="font-mono">{f.mobile || '—'}</div>
+                          {f.mobile && <div className="font-mono text-[11px] text-slate-400">{f.mobile}</div>}
+                        </td>
+                        <td className="px-3 py-3 text-center">
+                          <span className="inline-flex min-w-[2.25rem] justify-center rounded-lg bg-[#010D47]/10 px-2.5 py-1 text-xs font-extrabold text-[#010D47]">
+                            {f.all_years_teams ?? f.total_teams ?? 0}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 text-center">
+                          <span className="inline-flex min-w-[2.25rem] justify-center rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-extrabold text-indigo-700">
+                            {f.second_year_teams ?? 0}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 text-center">
+                          <span className="inline-flex min-w-[2.25rem] justify-center rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-extrabold text-amber-700">
+                            {f.third_year_teams ?? 0}
+                          </span>
                         </td>
                         <td className="px-3 py-3">
                           <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                              f.status === 'Active'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-200 text-slate-700'
-                            }`}
-                          >
-                            {f.status}
-                          </span>
-                          <span
-                            className={`ml-1.5 inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                               f.availability_status === 'BLOCKED' || f.is_available === false
                                 ? 'bg-[#FEE2E2] text-[#991B1B]'
                                 : 'bg-[#DCFCE7] text-[#166534]'

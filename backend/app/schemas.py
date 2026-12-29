@@ -1063,6 +1063,9 @@ class FacultySummaryItem(BaseModel):
     four_p_teams: int = 0
     total_teams: int = 0
     total_students: int = 0
+    all_years_teams: int = 0
+    second_year_teams: int = 0
+    third_year_teams: int = 0
     max_teams: int = 4
     allocated_teams: int = 0
     remaining_slots: int = 4
