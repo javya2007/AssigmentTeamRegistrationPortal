@@ -465,7 +465,7 @@ export default function FacultyDashboardPage() {
       setNotice(
         `Team ${res.team_number} approved provisionally. Complete all decisions and match student count to finalize.`
       )
-      await loadDashboard({ silent: true })
+      void loadDashboard({ silent: true })
     } catch (err) {
       setMyTeams(previousTeams)
       setError(err.message || 'Unable to approve team.')
@@ -483,7 +483,7 @@ export default function FacultyDashboardPage() {
       const res = await api.finalAcceptFacultyTeams(finalAcceptTargetYear)
       setFinalAcceptTargetYear(null)
       setNotice(res.message || 'Final acceptance completed successfully.')
-      await loadDashboard()
+      void loadDashboard({ silent: true })
     } catch (err) {
       setError(err.message || 'Unable to complete final acceptance.')
       setFinalAcceptTargetYear(null)

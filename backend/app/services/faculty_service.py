@@ -2105,10 +2105,6 @@ def select_student_faculty_guide(
             detail=f"Selected faculty member has no {academic_year} student slots available.",
         )
 
-    year_counts = _compute_faculty_year_student_counts(db, academic_year)
-    current_assigned_students = year_counts.get(fac.id, 0)
-    if existing is not None and existing.faculty_id == fac.id:
-        current_assigned_students = max(0, current_assigned_students - locked_team.team_size)
     # PHASE 1: Student Portal allows faculty selection regardless of allocated student count;
     # exact student count validation is enforced in the Faculty Portal before final acceptance.
 

@@ -68,7 +68,7 @@ export default function FacultyGuidePage() {
 
   useAutoRefresh(() => loadStatus({ silent: true }), {
     intervalMs: 10000,
-    enabled: !confirmOpen,
+    enabled: !confirmOpen && !submitting,
   })
 
   const selectedFaculty = (data?.faculties || []).find(
@@ -81,18 +81,31 @@ export default function FacultyGuidePage() {
     setSubmitting(true)
     setError('')
     try {
-      await api.selectFacultyGuide(targetFacultyId, meetingConfirmed)
+      const res = await api.selectFacultyGuide(targetFacultyId, meetingConfirmed)
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              selection: res.selection || prev.selection,
+              team: prev.team
+                ? {
+                    ...prev.team,
+                    approval_status: res.selection?.approval_status || 'PENDING',
+                    meeting_confirmed_by_student: true,
+                  }
+                : prev.team,
+            }
+          : prev
+      )
       setConfirmOpen(false)
       setConfirmFaculty(null)
       setMeetingConfirmed(false)
       setReselecting(false)
-      await loadStatus({ silent: true })
     } catch (err) {
       setConfirmOpen(false)
       setConfirmFaculty(null)
       setMeetingConfirmed(false)
       setError(err?.message || 'Failed to submit faculty guide selection.')
-      await loadStatus({ silent: true })
     } finally {
       setSubmitting(false)
     }
