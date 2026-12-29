@@ -5,6 +5,7 @@ import { TeamDraftProvider } from './context/TeamDraftContext'
 import Navbar from './components/Navbar'
 import Footer from './components/Footer'
 import AdminLayout from './components/AdminLayout'
+import ErrorBoundary from './components/ErrorBoundary'
 import FacultyLayout from './components/FacultyLayout'
 import StudentLayout from './components/StudentLayout'
 import { AdminRoute, FacultyRoute, StudentRoute } from './components/ProtectedRoute'
@@ -61,10 +62,11 @@ function PublicLayout() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <AuthProvider>
-        <TeamDraftProvider>
-          <Routes>
+    <ErrorBoundary>
+      <BrowserRouter>
+        <AuthProvider>
+          <TeamDraftProvider>
+            <Routes>
             {/* Public Routes (Top Navbar Layout) */}
             <Route element={<PublicLayout />}>
               <Route path="/" element={<Navigate to="/login" replace />} />
@@ -171,5 +173,6 @@ export default function App() {
         </TeamDraftProvider>
       </AuthProvider>
     </BrowserRouter>
+    </ErrorBoundary>
   )
 }

@@ -111,7 +111,7 @@ export default function DynamicTermsSection({
               type="checkbox"
               checked={Boolean(accepted)}
               onChange={(e) => onAcceptChange?.(e.target.checked)}
-              className="mt-1 h-4 w-4 rounded border-slate-300 text-[#FF6600] focus:ring-[#FF6600] shrink-0 cursor-pointer"
+              className="mt-0.5 h-5 w-5 rounded border-slate-300 text-[#010D47] focus:ring-[#010D47] shrink-0 cursor-pointer"
             />
             <span className="text-sm font-medium text-[#010D47] leading-relaxed">
               {TERMS_ACCEPTANCE_DECLARATION}

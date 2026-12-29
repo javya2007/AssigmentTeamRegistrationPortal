@@ -504,11 +504,10 @@ def ensure_performance_indexes(target_engine=None) -> None:
     if eng.dialect.name != "postgresql":
         return
     ddl_statements = (
-        "CREATE INDEX IF NOT EXISTS ix_teams_faculty_id ON teams (faculty_id)",
         "CREATE INDEX IF NOT EXISTS ix_teams_approval_status ON teams (approval_status)",
-        "CREATE INDEX IF NOT EXISTS ix_teams_faculty_approval ON teams (faculty_id, approval_status)",
         "CREATE INDEX IF NOT EXISTS ix_teams_final_accepted_at ON teams (final_accepted_at)",
         "CREATE INDEX IF NOT EXISTS ix_students_year ON students (year)",
+        "CREATE INDEX IF NOT EXISTS ix_faculty_team_allocations_faculty_id ON faculty_team_allocations (faculty_id)",
     )
     try:
         with eng.begin() as conn:

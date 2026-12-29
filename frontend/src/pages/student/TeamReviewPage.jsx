@@ -33,6 +33,7 @@ export default function TeamReviewPage() {
     setTeamNumber,
     members,
     termsAccepted,
+    setTermsAccepted,
     acceptedTeamSize,
     acceptedTermsVersion,
     setSubmittedTeam,
@@ -51,6 +52,7 @@ export default function TeamReviewPage() {
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
+  const [termsError, setTermsError] = useState('')
 
   if (!validation.isValid) {
     return <Navigate to="/register/members" replace />
@@ -61,17 +63,19 @@ export default function TeamReviewPage() {
 
   const handleFinalSubmit = async () => {
     if (!hasValidTermsAcceptance) {
+      setTermsError('Please accept the Terms & Conditions before submitting your team.')
       setSubmitError('Please review and accept the Terms & Conditions for your selected team size.')
       return
     }
     setSubmitting(true)
     setSubmitError('')
+    setTermsError('')
     try {
       const cleanedTeamNumber = (teamNumber || '').trim().toUpperCase()
       const payload = {
         ...(cleanedTeamNumber ? { team_number: cleanedTeamNumber } : {}),
         team_size: teamSize,
-        terms_accepted: true,
+        terms_accepted: hasValidTermsAcceptance,
         terms_version: TERMS_VERSION,
         confirmation_text: buildTermsConfirmationText(teamSize),
         members: activeMembers.map((m) => ({
@@ -262,12 +266,17 @@ export default function TeamReviewPage() {
             />
           </div>
 
-          {/* Accepted Dynamic Terms & Conditions Summary */}
+          {/* Dynamic Terms & Conditions with Mandatory Acceptance Checkbox */}
           <div className="mt-8 space-y-3">
             <DynamicTermsSection
               teamSize={teamSize}
-              accepted
-              showCheckbox={false}
+              accepted={hasValidTermsAcceptance}
+              onAcceptChange={(checked) => {
+                setTermsAccepted(checked)
+                if (checked) setTermsError('')
+              }}
+              showCheckbox
+              error={termsError}
             />
             <p className="inline-flex items-center gap-1.5 px-1 text-xs font-semibold text-slate-600">
               <Lock className="h-3.5 w-3.5 text-[#FF6600]" />
@@ -279,17 +288,23 @@ export default function TeamReviewPage() {
             <button
               type="button"
               onClick={() => navigate('/register/members')}
-              className="btn-secondary"
+              className="btn-outline"
             >
-              <Edit3 className="h-4 w-4 text-[#00FFFF]" />
+              <Edit3 className="h-4 w-4 text-[#010D47]" />
               Edit Details
             </button>
 
             <button
               type="button"
               disabled={!hasValidTermsAcceptance || submitting}
-              onClick={() => setConfirmDialogOpen(true)}
-              className="btn-primary py-3 px-7 disabled:bg-slate-300 disabled:text-slate-500"
+              onClick={() => {
+                if (!hasValidTermsAcceptance) {
+                  setTermsError('Please accept the Terms & Conditions before submitting your team.')
+                  return
+                }
+                setConfirmDialogOpen(true)
+              }}
+              className="btn-secondary py-3 px-7 cursor-pointer disabled:bg-slate-300 disabled:text-slate-500 disabled:border-slate-300 disabled:hover:bg-slate-300 disabled:hover:border-slate-300"
             >
               <Send className="h-4 w-4" />
               {submitting ? 'Registering Team...' : 'Submit / Register Team'}

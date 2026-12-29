@@ -77,7 +77,7 @@ class Settings(BaseSettings):
 
     # Concurrency & Runtime Workers
     WEB_CONCURRENCY: int = 1
-    ANYIO_THREAD_TOKENS: int = 100
+    ANYIO_THREAD_TOKENS: int = 150
 
     # Caching (Redis when REDIS_URL is set, otherwise bounded in-process TTL cache)
     CACHE_ENABLED: bool = True
@@ -89,7 +89,7 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT_BACKEND: str = "auto"  # auto | redis | postgres | memory
     RATE_LIMIT_STUDENT_LOGIN_PER_MIN: int = 10
-    RATE_LIMIT_STUDENT_LOGIN_IP_PER_MIN: int = 600
+    RATE_LIMIT_STUDENT_LOGIN_IP_PER_MIN: int = 2000
     RATE_LIMIT_ADMIN_LOGIN_PER_MIN: int = 5
     RATE_LIMIT_SUBMIT_TEAM_PER_MIN: int = 5
     RATE_LIMIT_LOOKUP_PER_MIN: int = 60
