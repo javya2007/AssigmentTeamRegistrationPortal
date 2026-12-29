@@ -215,12 +215,31 @@ export default function TeamStatusPage() {
 
   const handleSaveContact = async (e) => {
     e.preventDefault()
+    if (savingEdit) return
     setEditError('')
     setNotice('')
     setSavingEdit(true)
+    const previousTeam = team
+    const targetId = editMemberId ? Number(editMemberId) : null
+    if (previousTeam && Array.isArray(previousTeam.members) && targetId) {
+      setTeam({
+        ...previousTeam,
+        members: previousTeam.members.map((m) =>
+          m.id === targetId
+            ? {
+                ...m,
+                mobile_number: editMobile.trim(),
+                email: editEmail.trim(),
+                github_url: editGithub.trim(),
+                linkedin_url: editLinkedin.trim(),
+              }
+            : m
+        ),
+      })
+    }
     try {
       const updated = await api.updateStudentTeamContact({
-        member_id: editMemberId ? Number(editMemberId) : null,
+        member_id: targetId,
         mobile_number: editMobile.trim(),
         email: editEmail.trim(),
         github_url: editGithub.trim(),
@@ -230,6 +249,7 @@ export default function TeamStatusPage() {
       setEditOpen(false)
       setNotice('Team contact details updated successfully.')
     } catch (err) {
+      setTeam(previousTeam)
       setEditError(err.message || 'Unable to update team contact details.')
     } finally {
       setSavingEdit(false)

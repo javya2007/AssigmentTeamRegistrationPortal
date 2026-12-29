@@ -726,15 +726,16 @@ def get_faculty_details(
 
     counts = _compute_faculty_counts_map(db, [fac.id]).get(fac.id, (0, 0, 0))
     summary = _serialize_faculty_summary(fac, counts)
+    from app.services.project_title_service import build_project_title_summary
 
     alloc_query = (
         db.query(FacultyTeamAllocation)
         .options(
             joinedload(FacultyTeamAllocation.team)
-            .joinedload(Team.members)
+            .selectinload(Team.members)
             .joinedload(TeamMember.student),
             joinedload(FacultyTeamAllocation.team)
-            .joinedload(Team.title_submissions)
+            .selectinload(Team.title_submissions)
             .joinedload(ProjectTitleSubmission.reviewed_by_faculty),
         )
         .filter(FacultyTeamAllocation.faculty_id == fac.id)
@@ -794,10 +795,7 @@ def get_faculty_details(
                 faculty_meeting_verified_at=getattr(
                     team, "faculty_meeting_verified_at", None
                 ),
-                project_title=__import__(
-                    "app.services.project_title_service",
-                    fromlist=["build_project_title_summary"],
-                ).build_project_title_summary(
+                project_title=build_project_title_summary(
                     getattr(team, "title_submissions", None),
                     current_allocation_version=int(getattr(team, "allocation_version", 1) or 1),
                 ),

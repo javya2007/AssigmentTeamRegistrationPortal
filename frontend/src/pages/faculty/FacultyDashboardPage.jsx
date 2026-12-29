@@ -300,14 +300,13 @@ export default function FacultyDashboardPage() {
       setError('')
     }
     try {
-      const [dashData, teamsData, weeklyRes, visitsRes] = await Promise.all([
+      const [dashData, weeklyRes, visitsRes] = await Promise.all([
         api.getFacultyPortalDashboard(),
-        api.getFacultyMyTeams().catch(() => null),
         api.getFacultyWeeklyActivities().catch(() => null),
         api.getFacultyVisits().catch(() => null),
       ])
       setDashboard(dashData)
-      const resolvedTeams = Array.isArray(teamsData) ? teamsData : dashData?.allocated_teams || []
+      const resolvedTeams = dashData?.allocated_teams || []
       setMyTeams(resolvedTeams)
       if (!visitTeamId && resolvedTeams.length > 0) {
         setVisitTeamId(String(resolvedTeams[0].team_id))
