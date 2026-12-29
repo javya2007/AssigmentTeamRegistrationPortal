@@ -1231,7 +1231,7 @@ export default function TeamStatusPage() {
 
           {(() => {
             const isFacultyApproved =
-              Boolean(team.faculty_allocation) &&
+              Boolean(team.allocated_faculty_id) &&
               (team.approval_status || '').toUpperCase() === 'APPROVED'
             return (
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
