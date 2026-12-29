@@ -3048,10 +3048,32 @@ def decide_faculty_team_approval(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Team {locked_team.team_number} has already been finally accepted and cannot be modified.",
         )
+    if approve and current_status == "APPROVED":
+        return TeamApprovalDecisionResponse(
+            ok=True,
+            message=f"Team {locked_team.team_number} is already approved.",
+            team_id=locked_team.id,
+            team_number=locked_team.team_number,
+            approval_status=locked_team.approval_status,
+            approved_at=locked_team.approved_at,
+            rejected_at=locked_team.rejected_at,
+            rejection_reason=locked_team.rejection_reason,
+        )
     if approve and current_status != "PENDING":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Team {locked_team.team_number} has already been {current_status.lower()}.",
+        )
+    if not approve and current_status == "REJECTED":
+        return TeamApprovalDecisionResponse(
+            ok=True,
+            message=f"Team {locked_team.team_number} is already rejected.",
+            team_id=locked_team.id,
+            team_number=locked_team.team_number,
+            approval_status=locked_team.approval_status,
+            approved_at=locked_team.approved_at,
+            rejected_at=locked_team.rejected_at,
+            rejection_reason=locked_team.rejection_reason,
         )
     if not approve and current_status not in ("PENDING", "APPROVED"):
         raise HTTPException(

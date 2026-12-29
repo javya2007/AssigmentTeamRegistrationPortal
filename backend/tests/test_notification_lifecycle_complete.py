@@ -132,12 +132,18 @@ def test_complete_6_event_notification_lifecycle_with_mocked_sender():
         ev1_logs = db.query(EmailLog).all()
         assert len(ev1_logs) == 6  # 2 faculty + 4 student emails
 
-        # EVENT 2: Individual team approval must NOT queue any final acceptance emails
-        decide_faculty_team_approval(db, acc1, t25.id, approve=True)
+        # EVENT 2: Individual team approval is idempotent and must NOT queue any final acceptance emails
+        res_app1 = decide_faculty_team_approval(db, acc1, t25.id, approve=True)
+        res_app2 = decide_faculty_team_approval(db, acc1, t25.id, approve=True)
+        assert res_app1.ok is True and res_app1.approval_status == "APPROVED"
+        assert res_app2.ok is True and res_app2.approval_status == "APPROVED"
         assert db.query(EmailLog).count() == 6
 
-        # EVENT 3: Individual team rejection must NOT queue any final rejection emails
-        decide_faculty_team_approval(db, acc1, t24.id, approve=False, rejection_reason="Need different topic")
+        # EVENT 3: Individual team rejection is idempotent and must NOT queue any final rejection emails
+        res_rej1 = decide_faculty_team_approval(db, acc1, t24.id, approve=False, rejection_reason="Need different topic")
+        res_rej2 = decide_faculty_team_approval(db, acc1, t24.id, approve=False, rejection_reason="Need different topic")
+        assert res_rej1.ok is True and res_rej1.approval_status == "REJECTED"
+        assert res_rej2.ok is True and res_rej2.approval_status == "REJECTED"
         assert db.query(EmailLog).count() == 6
 
         # EVENT 4: Student 24CSE001 changes faculty to fac2 -> queues FACULTY_GUIDE_CHANGED (2 students) + FACULTY_REQUEST_RECEIVED (fac2) + REQUEST_WITHDRAWN (fac1)

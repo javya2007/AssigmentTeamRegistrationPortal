@@ -449,34 +449,41 @@ export default function FacultyDashboardPage() {
 
   const handleConfirmApprove = async () => {
     if (!approveTarget || decidingApproval || mutationLockRef.current) return
+    const targetTeam = approveTarget
     mutationLockRef.current = true
     mutationSeqRef.current += 1
-    const targetTeam = approveTarget
-    const previousTeams = myTeams
     setDecidingApproval(true)
     setError('')
     setNotice('')
-    setApproveTarget(null)
-    if (Array.isArray(previousTeams)) {
-      setMyTeams(
-        previousTeams.map((t) =>
-          t.team_id === targetTeam.team_id
-            ? { ...t, approval_status: 'APPROVED', rejection_reason: null }
-            : t
-        )
-      )
-    }
     try {
       const res = await api.approveFacultyTeam(targetTeam.team_id)
       mutationSeqRef.current += 1
+      setMyTeams((prev) =>
+        Array.isArray(prev)
+          ? prev.map((t) =>
+              t.team_id === targetTeam.team_id
+                ? {
+                    ...t,
+                    approval_status: res.approval_status || 'APPROVED',
+                    approved_at: res.approved_at || t.approved_at,
+                    rejection_reason: null,
+                  }
+                : t
+            )
+          : prev
+      )
+      setApproveTarget(null)
       setNotice(
-        `Team ${res.team_number} approved provisionally. Complete all decisions and match student count to finalize.`
+        `Team ${res.team_number} marked as Faculty Approved. Final confirmation emails will be sent only after final acceptance.`
       )
       void loadDashboard({ silent: true })
     } catch (err) {
       mutationSeqRef.current += 1
-      setMyTeams(previousTeams)
+      setApproveTarget(null)
       setError(err.message || 'Unable to approve team.')
+      if (err?.status === 408) {
+        void loadDashboard({ silent: true })
+      }
     } finally {
       mutationLockRef.current = false
       setDecidingApproval(false)
@@ -517,33 +524,37 @@ export default function FacultyDashboardPage() {
     mutationLockRef.current = true
     mutationSeqRef.current += 1
     const targetTeam = rejectTarget
-    const previousTeams = myTeams
     setDecidingApproval(true)
     setRejectError('')
     setError('')
     setNotice('')
-    if (Array.isArray(previousTeams)) {
-      setMyTeams(
-        previousTeams.map((t) =>
-          t.team_id === targetTeam.team_id
-            ? { ...t, approval_status: 'REJECTED', rejection_reason: trimmed }
-            : t
-        )
-      )
-    }
     try {
       const res = await api.rejectFacultyTeam(targetTeam.team_id, trimmed)
       mutationSeqRef.current += 1
+      setMyTeams((prev) =>
+        Array.isArray(prev)
+          ? prev.map((t) =>
+              t.team_id === targetTeam.team_id
+                ? {
+                    ...t,
+                    approval_status: res.approval_status || 'REJECTED',
+                    rejected_at: res.rejected_at || t.rejected_at,
+                    rejection_reason: res.rejection_reason ?? trimmed,
+                  }
+                : t
+            )
+          : prev
+      )
       setRejectTarget(null)
       setRejectReason('')
-      setNotice(
-        `Team ${res.team_number} rejected. Notification emails with your reason have been queued.`
-      )
+      setNotice(`Team ${res.team_number} marked as Rejected.`)
       void loadDashboard({ silent: true })
     } catch (err) {
       mutationSeqRef.current += 1
-      setMyTeams(previousTeams)
       setRejectError(err.message || 'Unable to reject team.')
+      if (err?.status === 408) {
+        void loadDashboard({ silent: true })
+      }
     } finally {
       mutationLockRef.current = false
       setDecidingApproval(false)
@@ -2666,7 +2677,7 @@ export default function FacultyDashboardPage() {
         title="Approve Team?"
         message={
           approveTarget
-            ? `Approve Team ${approveTarget.team_number} (${approveTarget.leader_name})? All team members will be notified by email.`
+            ? `Team ${approveTarget.team_number} (${approveTarget.leader_name}): Approve this team's faculty guide request? The team will be marked as Faculty Approved. Final confirmation emails will be sent only after final acceptance.`
             : ''
         }
         confirmText="Approve Team"
