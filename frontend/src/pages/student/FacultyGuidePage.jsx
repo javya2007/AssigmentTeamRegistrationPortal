@@ -253,13 +253,13 @@ export default function FacultyGuidePage() {
                     <CheckCircle2 className="h-8 w-8" />
                   </div>
                   <h2 className="text-xl sm:text-2xl font-extrabold text-emerald-900">
-                    Faculty Guide Approved!
+                    FINAL APPROVED
                   </h2>
                   <p className="text-sm text-emerald-800 max-w-xl mx-auto">
-                    Your selected faculty guide has approved your team. You can proceed with project title submission and progress tracking.
+                    Your selected faculty guide has approved your team. Faculty selection is now locked, and you can proceed with project title submission and progress tracking.
                   </p>
-                  <span className="inline-flex items-center rounded-full bg-emerald-600 px-3.5 py-1 text-xs font-extrabold text-white">
-                    Approved
+                  <span className="inline-flex items-center rounded-full bg-[#166534] px-3.5 py-1 text-xs font-extrabold text-white">
+                    FINAL APPROVED
                   </span>
                 </div>
               ) : approvalStatus === 'REJECTED' ? (
@@ -353,7 +353,7 @@ export default function FacultyGuidePage() {
                       }`}
                     >
                       {approvalStatus === 'APPROVED'
-                        ? 'Approved'
+                        ? 'FINAL APPROVED'
                         : approvalStatus === 'REJECTED'
                         ? 'Rejected'
                         : 'Pending Approval'}

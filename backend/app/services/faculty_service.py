@@ -2076,9 +2076,14 @@ def select_student_faculty_guide(
     current_approval = (getattr(locked_team, "approval_status", "PENDING") or "PENDING").upper()
     if existing is not None and current_approval != "REJECTED":
         db.rollback()
+        detail_msg = (
+            "Your team is FINAL APPROVED by your faculty guide. Faculty selection is locked and cannot be changed."
+            if current_approval == "APPROVED"
+            else "Your team has already selected a faculty guide. Selection is locked."
+        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Your team has already selected a faculty guide. Selection is locked.",
+            detail=detail_msg,
         )
 
     fac = (

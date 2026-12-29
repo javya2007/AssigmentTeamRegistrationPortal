@@ -1009,6 +1009,20 @@ export default function AdminDashboardPage() {
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot className="border-t-2 border-slate-200 bg-[#F5F7FC] font-extrabold text-[#010D47]">
+                    <tr>
+                      <td className="px-3 py-2.5" colSpan={2}>Overall Total</td>
+                      <td className="px-3 py-2.5 text-center">{facultyAnalytics.total_faculty_allocations}</td>
+                      <td className="px-3 py-2.5 text-center text-amber-700">{facultyAnalytics.pending_approvals}</td>
+                      <td className="px-3 py-2.5 text-center text-emerald-700">{facultyAnalytics.approved_teams}</td>
+                      <td className="px-3 py-2.5 text-center text-red-700">{facultyAnalytics.rejected_teams}</td>
+                      <td className="px-3 py-2.5 text-center">
+                        {facultyAnalytics.total_faculty_allocations > 0
+                          ? Math.round((facultyAnalytics.approved_teams / facultyAnalytics.total_faculty_allocations) * 100)
+                          : 0}%
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             )}
