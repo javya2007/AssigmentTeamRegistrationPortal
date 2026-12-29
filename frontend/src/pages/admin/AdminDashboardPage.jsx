@@ -205,7 +205,7 @@ export default function AdminDashboardPage() {
       const res = await api.testAdminResendEmail(trimmed || null)
       setEmailTestFeedback({ ok: res.ok, message: res.message })
     } catch (err) {
-      setEmailTestFeedback({ ok: false, message: err.message || 'Resend test email failed.' })
+      setEmailTestFeedback({ ok: false, message: err.message || 'Gmail API test email failed.' })
     } finally {
       setTestingEmail(false)
     }
@@ -492,7 +492,7 @@ export default function AdminDashboardPage() {
         )
       })()}
 
-      {/* Confirmation Email Delivery & Resend Test */}
+      {/* Confirmation Email Delivery & Gmail API Test */}
       <div className="portal-card p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -501,10 +501,10 @@ export default function AdminDashboardPage() {
             </div>
             <div>
               <h2 className="text-base font-bold text-[#010D47]">
-                Confirmation Email Delivery (Resend HTTPS API)
+                Confirmation Email Delivery (Gmail API)
               </h2>
               <p className="text-xs text-slate-500">
-                Admin-triggered individual emails per recipient (no CC/BCC) via Resend HTTPS API. Already-sent recipients are skipped automatically.
+                Admin-triggered individual emails per recipient (no CC/BCC) via Gmail REST API (HTTPS). Already-sent recipients are skipped automatically.
               </p>
             </div>
           </div>
@@ -561,7 +561,7 @@ export default function AdminDashboardPage() {
             type="email"
             value={testEmailAddress}
             onChange={(e) => setTestEmailAddress(e.target.value)}
-            placeholder="Enter test recipient email to verify Resend delivery..."
+            placeholder="Enter test recipient email to verify Gmail API delivery..."
             className="flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs sm:text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none"
           />
           <button
@@ -1314,7 +1314,7 @@ export default function AdminDashboardPage() {
       <ConfirmDialog
         open={confirmSendAllOpen}
         title="Send Confirmation Emails to All Registered Teams?"
-        message={`This will send separate confirmation emails ("Assignment Team Members") via Resend HTTPS API to every pending or failed team member across all ${stats.total_teams} registered team(s). Already-sent recipients will be skipped automatically.`}
+        message={`This will queue and send separate confirmation emails ("Assignment Team Members") via Gmail REST API to every pending or failed team member across all ${stats.total_teams} registered team(s). Already-sent recipients will be skipped automatically.`}
         confirmText={sendingAllEmails ? 'Sending...' : 'Yes, Send Confirmation Emails'}
         onConfirm={handleSendAllTeams}
         onCancel={() => {

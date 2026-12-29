@@ -43,6 +43,8 @@ GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GMAIL_API_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 _gmail_token_lock = threading.Lock()
 _gmail_token_cache: dict = {"access_token": None, "expires_at": 0.0, "client_id": None}
+_bulk_queue_lock = threading.Lock()
+_bulk_queue_running = False
 VALID_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 DISALLOWED_SENDER_DOMAINS = {"gmail.com", "googlemail.com"}
 PLACEHOLDER_SENDER_DOMAINS = {
@@ -248,11 +250,8 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         if db_row and db_row.sender_email
         else ""
     )
-    use_gmail = env_provider == "gmail_api" or (
-        env_provider == "auto"
-        and bool(google_client_id and google_client_secret and google_refresh_token)
-    )
-    active_provider = "GMAIL_API" if use_gmail else "RESEND"
+    use_gmail = True
+    active_provider = "GMAIL_API"
 
     from_email = (parsed_from_email or db_sender_email or "").strip().lower()
     from_name = (
@@ -261,25 +260,19 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         or env_from_name
         or "Assignment Team Registration Portal"
     ).strip()
-    reply_to = (
-        env_reply_to
-        or (db_row.reply_to_email if db_row and db_row.reply_to_email else "")
-        or ""
-    ).strip()
+    reply_to = ""
 
     sender_valid, sender_error = validate_sender_email(
         from_email, provider=active_provider
     )
     gmail_configured = bool(
-        use_gmail
-        and google_client_id
+        google_client_id
         and google_client_secret
         and google_refresh_token
         and sender_valid
     )
-    resend_only_configured = bool(resend_api_key.startswith("re_") and sender_valid)
-    email_configured = gmail_configured if use_gmail else resend_only_configured
-    if use_gmail and not gmail_configured and not sender_error:
+    email_configured = gmail_configured
+    if not gmail_configured and not sender_error:
         sender_error = (
             "Gmail API OAuth configuration incomplete: set GOOGLE_CLIENT_ID, "
             "GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, and EMAIL_FROM."
@@ -1025,28 +1018,19 @@ def _dispatch_via_resend(
     cfg: dict,
     send_fn: Callable[[EmailMessage], None] | None = None,
 ) -> tuple[str, str | None]:
-    """Dispatch message via active email provider (Gmail REST API or Resend HTTPS API) or injected test sender."""
+    """Dispatch message exclusively via Gmail REST API over HTTPS (or injected test sender)."""
     if send_fn is not None:
         send_fn(msg)
-        return cfg.get("active_provider") or "GMAIL_API", None
+        return "GMAIL_API", None
 
-    if cfg.get("active_provider") == "GMAIL_API":
-        if not cfg.get("gmail_configured"):
-            raise RuntimeError(
-                cfg.get("sender_error")
-                or "Gmail API OAuth is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, and EMAIL_FROM."
-            )
-        msg_id = _gmail_api_send(msg, cfg)
-        return "GMAIL_API", msg_id
-
-    if not cfg.get("resend_configured"):
+    if not cfg.get("gmail_configured"):
         raise RuntimeError(
             cfg.get("sender_error")
-            or "Resend is not configured. Set RESEND_API_KEY and EMAIL_FROM."
+            or "Gmail API OAuth is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, and EMAIL_FROM."
         )
 
-    msg_id = _resend_http_send(msg, cfg)
-    return "RESEND", msg_id
+    msg_id = _gmail_api_send(msg, cfg)
+    return "GMAIL_API", msg_id
 
 
 def send_resend_test_email(
@@ -1155,7 +1139,7 @@ def ensure_team_email_logs(db: Session, team: Team) -> list[EmailLog]:
                 recipient_name=member.student_name,
                 recipient_email=addr,
                 subject=EMAIL_SUBJECT,
-                primary_provider="RESEND",
+                primary_provider="GMAIL_API",
                 fallback_provider=None,
                 status="PENDING",
                 attempts=0,
@@ -1301,34 +1285,107 @@ def send_team_confirmation_emails(
     }
 
 
+def _trigger_background_email_queue() -> bool:
+    """Start a single background worker to drain all due PENDING EmailLog jobs without blocking HTTP."""
+    global _bulk_queue_running
+    with _bulk_queue_lock:
+        if _bulk_queue_running:
+            return False
+        _bulk_queue_running = True
+
+    def _drain() -> None:
+        global _bulk_queue_running
+        try:
+            while True:
+                res = process_pending_email_queue(batch_size=40)
+                if res.get("processed", 0) == 0:
+                    break
+                time.sleep(0.2)
+        except Exception:
+            logger.exception("Background email queue drain failed")
+        finally:
+            with _bulk_queue_lock:
+                _bulk_queue_running = False
+
+    _EMAIL_EXECUTOR.submit(_drain)
+    return True
+
+
 def retry_all_failed_emails(
     db: Session,
     send_fn: Callable[[EmailMessage], None] | None = None,
 ) -> dict:
-    team_ids = [
-        row[0]
-        for row in db.query(EmailLog.team_id)
-        .filter(EmailLog.status.in_(("FAILED", "PENDING")))
-        .distinct()
-        .all()
-    ]
-    teams_processed = 0
-    sent_now = 0
-    failed_now = 0
-    skipped_already_sent = 0
+    if send_fn is not None:
+        team_ids = [
+            row[0]
+            for row in db.query(EmailLog.team_id)
+            .filter(EmailLog.status.in_(("FAILED", "PENDING")))
+            .distinct()
+            .all()
+        ]
+        teams_processed = 0
+        sent_now = 0
+        failed_now = 0
+        skipped_already_sent = 0
 
-    for tid in team_ids:
-        res = send_team_confirmation_emails(db, tid, send_fn=send_fn)
-        teams_processed += 1
-        sent_now += res["sent_now"]
-        failed_now += res["failed_now"]
-        skipped_already_sent += res["skipped_already_sent"]
+        for tid in team_ids:
+            res = send_team_confirmation_emails(db, tid, send_fn=send_fn)
+            teams_processed += 1
+            sent_now += res["sent_now"]
+            failed_now += res["failed_now"]
+            skipped_already_sent += res["skipped_already_sent"]
+
+        return {
+            "teams_processed": teams_processed,
+            "sent_now": sent_now,
+            "failed_now": failed_now,
+            "skipped_already_sent": skipped_already_sent,
+        }
+
+    eff = get_effective_email_config(db)
+    if not eff.get("gmail_configured"):
+        raise ValueError(
+            eff.get("sender_error")
+            or "Gmail API OAuth is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, and EMAIL_FROM."
+        )
+
+    logs = (
+        db.query(EmailLog)
+        .options(
+            joinedload(EmailLog.team).joinedload(Team.members).joinedload(TeamMember.student),
+            joinedload(EmailLog.team).joinedload(Team.faculty_allocation),
+        )
+        .filter(EmailLog.status.in_(("FAILED", "PENDING")))
+        .all()
+    )
+    team_ids: set[int] = set()
+    for log in logs:
+        team_ids.add(log.team_id)
+        log.primary_provider = "GMAIL_API"
+        log.status = "PENDING"
+        log.next_retry_at = None
+        if not log.payload_json and log.team is not None:
+            recipient = next(
+                (m for m in log.team.members if m.id == log.team_member_id),
+                None,
+            )
+            if recipient is not None:
+                log.payload_json = json.dumps(
+                    {
+                        "subject": log.subject or EMAIL_SUBJECT,
+                        "text": build_team_confirmation_text(log.team, recipient),
+                        "html": build_team_confirmation_html(log.team, recipient),
+                    }
+                )
+    db.commit()
+    if logs:
+        _trigger_background_email_queue()
 
     return {
-        "teams_processed": teams_processed,
-        "sent_now": sent_now,
-        "failed_now": failed_now,
-        "skipped_already_sent": skipped_already_sent,
+        "teams_processed": len(team_ids),
+        "sent_now": 0,
+        "failed_now": 0,
+        "skipped_already_sent": 0,
     }
 
 
@@ -1387,36 +1444,92 @@ def send_all_registered_team_emails(
     *,
     limit_teams: int | None = None,
 ) -> dict:
-    """Admin-triggered bulk send across registered teams (sizes 2, 3, 4), skipping already-sent recipients."""
+    """Admin-triggered bulk queue across registered teams (sizes 2, 3, 4), skipping already-sent recipients."""
     eff = get_effective_email_config(db)
-    if send_fn is None and not eff.get("resend_configured"):
+    if send_fn is None and not eff.get("gmail_configured"):
         raise ValueError(
             eff.get("sender_error")
-            or "Resend API key or EMAIL_FROM sender address is not configured."
+            or "Gmail API OAuth is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, and EMAIL_FROM."
         )
 
-    query = db.query(Team.id).order_by(Team.team_number.asc())
+    if send_fn is not None:
+        query = db.query(Team.id).order_by(Team.team_number.asc())
+        if limit_teams is not None and limit_teams > 0:
+            query = query.limit(limit_teams)
+        team_ids = [row[0] for row in query.all()]
+        teams_processed = 0
+        sent_now = 0
+        failed_now = 0
+        skipped_already_sent = 0
+
+        for tid in team_ids:
+            res = send_team_confirmation_emails(db, tid, send_fn=send_fn, eff=eff)
+            teams_processed += 1
+            sent_now += res["sent_now"]
+            failed_now += res["failed_now"]
+            skipped_already_sent += res["skipped_already_sent"]
+
+        return {
+            "teams_processed": teams_processed,
+            "sent_now": sent_now,
+            "failed_now": failed_now,
+            "skipped_already_sent": skipped_already_sent,
+        }
+
+    query = (
+        db.query(Team)
+        .options(
+            joinedload(Team.members).joinedload(TeamMember.student),
+            joinedload(Team.email_logs),
+            joinedload(Team.faculty_allocation),
+        )
+        .filter(Team.team_size.in_((2, 3, 4)))
+        .order_by(Team.team_number.asc())
+    )
     if limit_teams is not None and limit_teams > 0:
         query = query.limit(limit_teams)
-    team_ids = [row[0] for row in query.all()]
-    teams_processed = 0
-    sent_now = 0
-    failed_now = 0
-    skipped_already_sent = 0
+    teams = query.all()
 
-    for tid in team_ids:
-        res = send_team_confirmation_emails(db, tid, send_fn=send_fn, eff=eff)
-        teams_processed += 1
-        sent_now += res["sent_now"]
-        failed_now += res["failed_now"]
-        skipped_already_sent += res["skipped_already_sent"]
-        if send_fn is None and res["sent_now"] > 0:
-            time.sleep(0.08)
+    skipped_already_sent = 0
+    queued_count = 0
+    seen_emails: set[str] = set()
+    for team in teams:
+        logs = ensure_team_email_logs(db, team)
+        members_by_id = {m.id: m for m in team.members}
+        for log in logs:
+            addr = (log.recipient_email or "").strip().lower()
+            if not addr or not VALID_EMAIL_RE.match(addr):
+                continue
+            if log.status in ("SENT", "ACCEPTED", "DELIVERED"):
+                skipped_already_sent += 1
+                seen_emails.add(addr)
+                continue
+            if addr in seen_emails:
+                skipped_already_sent += 1
+                continue
+            seen_emails.add(addr)
+            recipient = members_by_id.get(log.team_member_id)
+            if recipient is not None and not log.payload_json:
+                log.payload_json = json.dumps(
+                    {
+                        "subject": log.subject or EMAIL_SUBJECT,
+                        "text": build_team_confirmation_text(team, recipient),
+                        "html": build_team_confirmation_html(team, recipient),
+                    }
+                )
+            log.primary_provider = "GMAIL_API"
+            log.status = "PENDING"
+            log.next_retry_at = None
+            queued_count += 1
+
+    db.commit()
+    if queued_count > 0:
+        _trigger_background_email_queue()
 
     return {
-        "teams_processed": teams_processed,
-        "sent_now": sent_now,
-        "failed_now": failed_now,
+        "teams_processed": len(teams),
+        "sent_now": 0,
+        "failed_now": 0,
         "skipped_already_sent": skipped_already_sent,
     }
 

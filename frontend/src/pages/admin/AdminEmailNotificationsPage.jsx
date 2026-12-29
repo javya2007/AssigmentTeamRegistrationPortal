@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import {
   Activity,
   CheckCircle2,
@@ -101,6 +102,13 @@ export default function AdminEmailNotificationsPage() {
   useEffect(() => {
     loadData()
   }, [loadData])
+
+  useAutoRefresh(() => loadData({ silent: true }), {
+    intervalMs: 5000,
+    enabled: Boolean(
+      (overview?.pending_count || 0) > 0 || sendingAll || retryingAll
+    ),
+  })
 
   const openSettingsModal = () => {
     setModalFeedback(null)
@@ -287,12 +295,8 @@ export default function AdminEmailNotificationsPage() {
   }
 
   const logs = overview?.logs || []
-  const rawDomainWarning =
-    configStatus?.domain_verification_warning ||
-    overview?.domain_verification_warning ||
-    ''
-  const domainWarning = domainVerifiedOverride ? '' : rawDomainWarning
-  const domainBlocked = Boolean(domainWarning)
+  const domainWarning = ''
+  const domainBlocked = false
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
@@ -302,7 +306,7 @@ export default function AdminEmailNotificationsPage() {
             Email Notifications
           </h1>
           <p className="text-sm text-slate-500">
-            Resend HTTPS API email delivery and real-time Resend webhook delivery tracking.
+            Gmail REST API (OAuth2 HTTPS) individual email delivery and persistent queue tracking.
           </p>
         </div>
 
@@ -371,20 +375,14 @@ export default function AdminEmailNotificationsPage() {
         </div>
       </div>
 
-      {domainWarning && (
-        <AlertBanner type="error">
-          <strong>Sending Domain Verification Required:</strong>{' '}
-          Your sending domain is not verified in Resend. Verify the domain and its DNS records before sending emails. Click <strong>Verify Configuration</strong> after verifying your domain in Resend to re-enable retries.
-        </AlertBanner>
-      )}
       {notice && <AlertBanner type="success">{notice}</AlertBanner>}
       {error && <AlertBanner type="error">{error}</AlertBanner>}
 
-      {/* A. Resend Settings & Delivery Summary Cards */}
+      {/* A. Gmail API Settings & Delivery Summary Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="portal-card p-4 space-y-1.5">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Resend API Status
+            Gmail API Status
           </span>
           <div className="flex items-center justify-between">
             <span
@@ -399,10 +397,10 @@ export default function AdminEmailNotificationsPage() {
             <ShieldCheck className="h-4 w-4 text-[#010D47]" />
           </div>
           <p className="text-[11px] text-slate-500 truncate">
-            Sender: <strong>{configStatus?.sender_email || 'Not configured'}</strong>
+            Provider: <strong>{configStatus?.primary_provider || 'GMAIL_API'}</strong>
           </p>
           <p className="text-[11px] text-slate-500 truncate">
-            Reply-To: <strong>{configStatus?.reply_to_email || 'Not set'}</strong>
+            Sender: <strong>{configStatus?.sender_email || 'Not configured'}</strong>
           </p>
         </div>
 
@@ -569,7 +567,7 @@ export default function AdminEmailNotificationsPage() {
                     </td>
                     <td className="px-3 py-2.5 text-xs">
                       <span className="rounded-lg bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
-                        {log.provider_used || 'RESEND'}
+                        {log.provider_used || 'GMAIL_API'}
                       </span>
                     </td>
                     <td className="px-3 py-2.5">
@@ -908,13 +906,13 @@ export default function AdminEmailNotificationsPage() {
                     {detailLog.status} ({detailLog.attempts} attempts)
                   </p>
                   <p className="text-xs text-slate-500">
-                    Provider: {detailLog.provider_used || 'RESEND'}
+                    Provider: {detailLog.provider_used || 'GMAIL_API'}
                   </p>
                 </div>
               </div>
               {detailLog.provider_message_id && (
                 <div>
-                  <span className="text-slate-500 font-semibold">Resend Message ID:</span>
+                  <span className="text-slate-500 font-semibold">Gmail Message ID:</span>
                   <p className="font-mono text-xs text-[#010D47]">{detailLog.provider_message_id}</p>
                 </div>
               )}
