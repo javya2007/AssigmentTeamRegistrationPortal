@@ -15,7 +15,6 @@ import logging
 import os
 from pathlib import Path
 import re
-import smtplib
 import socket
 import ssl
 import threading
@@ -67,31 +66,27 @@ def _extract_sender_domain(sender_email: str | None) -> str | None:
     return addr.rsplit("@", 1)[1].strip() or None
 
 
-def validate_sender_email(
-    sender_email: str | None, *, provider: str = "RESEND"
-) -> tuple[bool, str | None]:
-    """Validate that the sender address is valid for the active email provider."""
+def validate_sender_email(sender_email: str | None) -> tuple[bool, str | None]:
+    """Validate that the sender address is a valid email on a non-Gmail, non-placeholder domain."""
     addr = (sender_email or "").strip().lower()
     if not addr or not VALID_EMAIL_RE.match(addr):
         return (
             False,
             "Sender email (EMAIL_FROM) is not configured or invalid. "
-            "Set EMAIL_FROM to an authorized sender email address (e.g. 24091a0511@rgmcet.edu.in).",
+            "Set EMAIL_FROM to an address on your verified Resend domain.",
         )
-    if (provider or "RESEND").upper() == "SMTP":
-        return True, None
     domain = addr.rsplit("@", 1)[1].lower()
     if domain in DISALLOWED_SENDER_DOMAINS:
         return (
             False,
             "Gmail addresses (@gmail.com) cannot be used as the Resend sender address. "
-            "Use EMAIL_PROVIDER=smtp with Google Workspace/Gmail SMTP, or set EMAIL_FROM to a verified Resend domain.",
+            "Set EMAIL_FROM to an address on your verified Resend domain, and keep your Gmail address in RESEND_REPLY_TO.",
         )
     if domain in PLACEHOLDER_SENDER_DOMAINS:
         return (
             False,
             f"Sender domain '{domain}' is a placeholder. "
-            "Set EMAIL_FROM to your verified sender email address.",
+            "Set EMAIL_FROM to an address on your verified Resend domain.",
         )
     return True, None
 
@@ -213,18 +208,6 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         os.getenv("RESEND_WEBHOOK_SECRET") or settings.RESEND_WEBHOOK_SECRET or ""
     ).strip()
 
-    env_provider = (
-        os.getenv("EMAIL_PROVIDER") or settings.EMAIL_PROVIDER or "auto"
-    ).strip().lower()
-    smtp_host = (os.getenv("SMTP_HOST") or settings.SMTP_HOST or "smtp.gmail.com").strip()
-    try:
-        smtp_port = int((os.getenv("SMTP_PORT") or str(settings.SMTP_PORT or 587)).strip())
-    except ValueError:
-        smtp_port = 587
-    smtp_secure = _parse_bool_env("SMTP_SECURE", settings.SMTP_SECURE)
-    smtp_user = (os.getenv("SMTP_USER") or settings.SMTP_USER or "").strip().lower()
-    smtp_pass = (os.getenv("SMTP_PASS") or settings.SMTP_PASS or "").strip()
-
     db_resend_key = decrypt_secret(db_row.resend_api_key_encrypted) if db_row else None
     resend_api_key = (env_resend_key or db_resend_key or "").strip()
 
@@ -233,17 +216,7 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         if db_row and db_row.sender_email
         else ""
     )
-    use_smtp = env_provider == "smtp" or (
-        env_provider == "auto" and bool(smtp_user and smtp_pass)
-    )
-    active_provider = "SMTP" if use_smtp else "RESEND"
-
-    from_email = (
-        parsed_from_email
-        or db_sender_email
-        or (smtp_user if use_smtp else "")
-        or ""
-    ).strip().lower()
+    from_email = (parsed_from_email or db_sender_email or "").strip().lower()
     from_name = (
         parsed_from_name
         or (db_row.sender_name if db_row and db_row.sender_name else "")
@@ -256,19 +229,8 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         or ""
     ).strip()
 
-    sender_valid, sender_error = validate_sender_email(
-        from_email, provider=active_provider
-    )
-    smtp_configured = bool(
-        use_smtp and smtp_host and smtp_user and smtp_pass and sender_valid
-    )
-    resend_only_configured = bool(resend_api_key.startswith("re_") and sender_valid)
-    email_configured = smtp_configured if use_smtp else resend_only_configured
-    if use_smtp and not smtp_configured and not sender_error:
-        sender_error = (
-            "SMTP configuration incomplete: set SMTP_USER and SMTP_PASS (Google App Password) "
-            "and EMAIL_FROM=24091a0511@rgmcet.edu.in."
-        )
+    sender_valid, sender_error = validate_sender_email(from_email)
+    resend_configured = bool(resend_api_key.startswith("re_") and sender_valid)
     has_webhook_secret = bool(env_webhook_secret)
 
     timeout_raw = (
@@ -294,25 +256,17 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         "from_name": from_name,
         "reply_to": reply_to or None,
         "sender_error": sender_error,
-        "active_provider": active_provider,
-        "smtp_host": smtp_host,
-        "smtp_port": smtp_port,
-        "smtp_secure": smtp_secure,
-        "smtp_user": smtp_user,
-        "smtp_pass": smtp_pass,
-        "smtp_configured": smtp_configured,
         "resend_api_key": resend_api_key,
-        "has_resend_api_key": bool(resend_api_key.startswith("re_")) or smtp_configured,
+        "has_resend_api_key": bool(resend_api_key.startswith("re_")),
         "has_webhook_secret": has_webhook_secret,
-        "primary_provider": active_provider,
-        "fallback_provider": "RESEND" if (use_smtp and resend_only_configured) else None,
-        "email_configured": email_configured,
-        "resend_configured": email_configured,
-        "resend_status": "CONFIGURED" if email_configured else "UNCONFIGURED",
-        "config_status": "ACTIVE" if email_configured else "UNCONFIGURED",
+        "primary_provider": "RESEND",
+        "fallback_provider": None,
+        "resend_configured": resend_configured,
+        "resend_status": "CONFIGURED" if resend_configured else "UNCONFIGURED",
+        "config_status": "ACTIVE" if resend_configured else "UNCONFIGURED",
         "source": (
             "environment"
-            if (env_resend_key or parsed_from_email or smtp_user)
+            if (env_resend_key or parsed_from_email)
             else (
                 "database"
                 if db_row and (db_row.sender_email or db_row.resend_api_key_encrypted)
@@ -360,7 +314,7 @@ def get_email_config_status(db: Session) -> dict:
         "reply_to_email": cfg["reply_to"],
         "has_resend_api_key": cfg["has_resend_api_key"],
         "has_webhook_secret": cfg["has_webhook_secret"],
-        "primary_provider": cfg.get("active_provider", "RESEND"),
+        "primary_provider": "RESEND",
         "resend_status": cfg["resend_status"],
         "config_status": "DOMAIN_UNVERIFIED" if domain_warning else cfg["config_status"],
         "domain_verification_warning": domain_warning,
@@ -446,99 +400,11 @@ def _probe_resend_connectivity(
     return False, last_err
 
 
-def _probe_smtp_connectivity(cfg: dict) -> tuple[bool, str]:
-    """Verify TCP/TLS connectivity and SMTP authentication against Google Workspace / SMTP server."""
-    host = (cfg.get("smtp_host") or "smtp.gmail.com").strip()
-    port = int(cfg.get("smtp_port") or 587)
-    secure = bool(cfg.get("smtp_secure"))
-    user = (cfg.get("smtp_user") or "").strip()
-    password = (cfg.get("smtp_pass") or "").strip()
-    timeout = float(cfg.get("timeout") or 12.0)
-
-    if not user or not password:
-        return (
-            False,
-            "SMTP configuration incomplete: set SMTP_USER (24091a0511@rgmcet.edu.in) and SMTP_PASS (Google App Password).",
-        )
-
-    ctx = ssl.create_default_context()
-    try:
-        if secure or port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=timeout, context=ctx) as server:
-                server.ehlo()
-                server.login(user, password)
-                server.noop()
-        else:
-            with smtplib.SMTP(host, port, timeout=timeout) as server:
-                server.ehlo()
-                server.starttls(context=ctx)
-                server.ehlo()
-                server.login(user, password)
-                server.noop()
-        return True, f"Connected and authenticated to SMTP {host}:{port} as {user}."
-    except smtplib.SMTPAuthenticationError:
-        return (
-            False,
-            "SMTP authentication failed. Verify SMTP_USER and use a valid Google Workspace App Password for SMTP_PASS.",
-        )
-    except (smtplib.SMTPConnectError, TimeoutError, socket.timeout, OSError) as exc:
-        return (
-            False,
-            f"Unable to reach SMTP server {host}:{port} ({type(exc).__name__}). "
-            "If outbound SMTP ports are blocked by the host, use an HTTPS email API with a verified domain.",
-        )
-    except Exception as exc:
-        return False, f"SMTP verification failed ({type(exc).__name__})."
-
-
 def verify_resend_configuration(
     db: Session | None = None, *, check_connectivity: bool = True
 ) -> dict:
-    """Validate active email provider (SMTP or Resend), sender email, connectivity, and webhook configuration."""
+    """Validate Resend API key, sender email domain, connectivity, and webhook configuration."""
     cfg = get_effective_email_config(db)
-    if cfg.get("active_provider") == "SMTP":
-        if cfg.get("sender_error"):
-            return {
-                "ok": False,
-                "message": cfg["sender_error"],
-                "resend_configured": False,
-                "has_resend_api_key": False,
-                "has_webhook_secret": cfg["has_webhook_secret"],
-                "sender_email": cfg["from_email"],
-                "reply_to_email": cfg["reply_to"],
-            }
-        if not cfg.get("smtp_configured"):
-            return {
-                "ok": False,
-                "message": "SMTP configuration incomplete: set SMTP_USER, SMTP_PASS (App Password), and EMAIL_FROM.",
-                "resend_configured": False,
-                "has_resend_api_key": False,
-                "has_webhook_secret": cfg["has_webhook_secret"],
-                "sender_email": cfg["from_email"],
-                "reply_to_email": cfg["reply_to"],
-            }
-        if check_connectivity:
-            conn_ok, conn_msg = _probe_smtp_connectivity(cfg)
-            if not conn_ok:
-                return {
-                    "ok": False,
-                    "message": conn_msg,
-                    "resend_configured": False,
-                    "has_resend_api_key": True,
-                    "has_webhook_secret": cfg["has_webhook_secret"],
-                    "sender_email": cfg["from_email"],
-                    "reply_to_email": cfg["reply_to"],
-                }
-        return {
-            "ok": True,
-            "message": f"Google Workspace SMTP is configured and authenticated ({cfg['from_email']}).",
-            "resend_configured": True,
-            "has_resend_api_key": True,
-            "has_webhook_secret": cfg["has_webhook_secret"],
-            "sender_email": cfg["from_email"],
-            "reply_to_email": cfg["reply_to"],
-        }
-
     if not cfg["has_resend_api_key"]:
         return {
             "ok": False,
@@ -887,87 +753,15 @@ def _resend_http_send(msg: EmailMessage, cfg: dict) -> str | None:
     raise last_exc or RuntimeError("Resend API request failed.")
 
 
-def _smtp_send(msg: EmailMessage, cfg: dict) -> str | None:
-    """Send an EmailMessage via authenticated SMTP (Google Workspace / Gmail) with retry on transient errors."""
-    host = (cfg.get("smtp_host") or "smtp.gmail.com").strip()
-    port = int(cfg.get("smtp_port") or 587)
-    secure = bool(cfg.get("smtp_secure"))
-    user = (cfg.get("smtp_user") or "").strip()
-    password = (cfg.get("smtp_pass") or "").strip()
-    timeout = float(cfg.get("timeout") or 15.0)
-    max_retries = int(cfg.get("max_retries") or 3)
-
-    if not user or not password:
-        raise RuntimeError(
-            "SMTP credentials missing: set SMTP_USER and SMTP_PASS (Google App Password)."
-        )
-
-    if not msg.get("Message-ID"):
-        domain = _extract_sender_domain(cfg.get("from_email") or user) or "rgmcet.edu.in"
-        msg["Message-ID"] = f"<portal-{int(time.time() * 1000)}-{os.urandom(4).hex()}@{domain}>"
-    if cfg.get("reply_to") and not msg.get("Reply-To"):
-        msg["Reply-To"] = cfg["reply_to"]
-
-    ctx = ssl.create_default_context()
-    last_exc: Exception | None = None
-    for attempt in range(1, max_retries + 1):
-        try:
-            if secure or port == 465:
-                with smtplib.SMTP_SSL(host, port, timeout=timeout, context=ctx) as server:
-                    server.ehlo()
-                    server.login(user, password)
-                    server.send_message(msg)
-            else:
-                with smtplib.SMTP(host, port, timeout=timeout) as server:
-                    server.ehlo()
-                    server.starttls(context=ctx)
-                    server.ehlo()
-                    server.login(user, password)
-                    server.send_message(msg)
-            return msg["Message-ID"]
-        except smtplib.SMTPAuthenticationError as exc:
-            raise RuntimeError(
-                "SMTP authentication failed. Verify SMTP_USER and use a valid Google Workspace App Password for SMTP_PASS."
-            ) from exc
-        except smtplib.SMTPRecipientsRefused as exc:
-            raise RuntimeError(f"Invalid or rejected recipient email address ({msg['To']}).") from exc
-        except (
-            smtplib.SMTPServerDisconnected,
-            smtplib.SMTPConnectError,
-            smtplib.SMTPDataError,
-            TimeoutError,
-            socket.timeout,
-            OSError,
-        ) as exc:
-            last_exc = RuntimeError(
-                f"SMTP delivery attempt {attempt}/{max_retries} failed ({type(exc).__name__}): "
-                "email provider temporarily unreachable or timed out."
-            )
-            if attempt < max_retries:
-                time.sleep(min(1.0 * (2 ** (attempt - 1)), 8.0))
-                continue
-            raise last_exc from exc
-    raise last_exc or RuntimeError("SMTP delivery failed.")
-
-
 def _dispatch_via_resend(
     msg: EmailMessage,
     cfg: dict,
     send_fn: Callable[[EmailMessage], None] | None = None,
 ) -> tuple[str, str | None]:
-    """Dispatch message via active email provider (SMTP or Resend HTTPS API) or injected test sender."""
+    """Dispatch message exclusively via Resend HTTPS API (or injected test sender)."""
     if send_fn is not None:
         send_fn(msg)
-        return cfg.get("active_provider") or "RESEND", None
-
-    if cfg.get("active_provider") == "SMTP":
-        if not cfg.get("smtp_configured"):
-            raise RuntimeError(
-                cfg.get("sender_error")
-                or "SMTP is not configured. Set SMTP_USER, SMTP_PASS, and EMAIL_FROM."
-            )
-        msg_id = _smtp_send(msg, cfg)
-        return "SMTP", msg_id
+        return "RESEND", None
 
     if not cfg.get("resend_configured"):
         raise RuntimeError(

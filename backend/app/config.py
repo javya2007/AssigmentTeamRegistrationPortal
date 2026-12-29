@@ -97,13 +97,8 @@ class Settings(BaseSettings):
     RATE_LIMIT_ADMIN_REPORTS_PER_MIN: int = 5
     RATE_LIMIT_ADMIN_SERVER_PER_MIN: int = 10
 
-    # Email / SMTP / Resend Configuration (read from environment variables; never hardcode credentials)
-    EMAIL_PROVIDER: str = "auto"
-    SMTP_HOST: str = "smtp.gmail.com"
-    SMTP_PORT: int = 587
-    SMTP_SECURE: bool = False
-    SMTP_USER: str = ""
-    SMTP_PASS: str = ""
+    # Resend HTTPS API Email Configuration (read from environment variables; never hardcode credentials)
+    EMAIL_PROVIDER: str = "resend"
     EMAIL_FROM_NAME: str = "RGMCET CSE Department"
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = ""
