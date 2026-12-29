@@ -506,6 +506,7 @@ export const api = {
     request('/api/admin/emails/verify', {
       method: 'POST',
     }),
+  previewBulkEmails: () => request('/api/admin/emails/preview-bulk'),
   getAdminEmailWebhooks: (limit = 50) =>
     request(`/api/admin/emails/webhooks?limit=${encodeURIComponent(limit)}`),
   getAdminEmailConfig: () => request('/api/admin/emails/config'),

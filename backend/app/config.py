@@ -97,9 +97,14 @@ class Settings(BaseSettings):
     RATE_LIMIT_ADMIN_REPORTS_PER_MIN: int = 5
     RATE_LIMIT_ADMIN_SERVER_PER_MIN: int = 10
 
-    # Resend HTTPS API Email Configuration (read from environment variables; never hardcode credentials)
-    EMAIL_PROVIDER: str = "resend"
-    EMAIL_FROM_NAME: str = "RGMCET CSE Department"
+    # Email Configuration (Gmail REST API OAuth2 / Resend HTTPS API; never hardcode credentials)
+    EMAIL_PROVIDER: str = "gmail_api"
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_REFRESH_TOKEN: str = ""
+    GOOGLE_REDIRECT_URI: str = "https://developers.google.com/oauthplayground"
+    EMAIL_FROM_NAME: str = "Assignment Team Registration Portal"
+    EMAIL_REPLY_TO: str = ""
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = ""
     RESEND_FROM: str = ""

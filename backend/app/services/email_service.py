@@ -39,6 +39,10 @@ settings = get_settings()
 EMAIL_SUBJECT = "Assignment Team Members"
 _EMAIL_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="email-worker")
 RESEND_API_ENDPOINT = "https://api.resend.com/emails"
+GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GMAIL_API_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+_gmail_token_lock = threading.Lock()
+_gmail_token_cache: dict = {"access_token": None, "expires_at": 0.0, "client_id": None}
 VALID_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 DISALLOWED_SENDER_DOMAINS = {"gmail.com", "googlemail.com"}
 PLACEHOLDER_SENDER_DOMAINS = {
@@ -66,15 +70,19 @@ def _extract_sender_domain(sender_email: str | None) -> str | None:
     return addr.rsplit("@", 1)[1].strip() or None
 
 
-def validate_sender_email(sender_email: str | None) -> tuple[bool, str | None]:
-    """Validate that the sender address is a valid email on a non-Gmail, non-placeholder domain."""
+def validate_sender_email(
+    sender_email: str | None, *, provider: str = "RESEND"
+) -> tuple[bool, str | None]:
+    """Validate that the sender address is valid for the active email provider."""
     addr = (sender_email or "").strip().lower()
     if not addr or not VALID_EMAIL_RE.match(addr):
         return (
             False,
             "Sender email (EMAIL_FROM) is not configured or invalid. "
-            "Set EMAIL_FROM to an address on your verified Resend domain.",
+            "Set EMAIL_FROM to an authorized sender email address (e.g. 24091a0511@rgmcet.edu.in).",
         )
+    if (provider or "RESEND").upper() == "GMAIL_API":
+        return True, None
     domain = addr.rsplit("@", 1)[1].lower()
     if domain in DISALLOWED_SENDER_DOMAINS:
         return (
@@ -196,16 +204,40 @@ def get_effective_email_config(db: Session | None = None) -> dict:
     parsed_from_name, parsed_from_email = _parse_sender_value(raw_env_from)
 
     env_from_name = (
-        os.getenv("RESEND_FROM_NAME")
-        or settings.RESEND_FROM_NAME
-        or os.getenv("EMAIL_FROM_NAME")
+        os.getenv("EMAIL_FROM_NAME")
         or settings.EMAIL_FROM_NAME
-        or "RGMCET CSE Department"
+        or os.getenv("RESEND_FROM_NAME")
+        or settings.RESEND_FROM_NAME
+        or "Assignment Team Registration Portal"
     ).strip()
-    env_reply_to = (os.getenv("RESEND_REPLY_TO") or settings.RESEND_REPLY_TO or "").strip()
+    env_reply_to = (
+        os.getenv("EMAIL_REPLY_TO")
+        or settings.EMAIL_REPLY_TO
+        or os.getenv("RESEND_REPLY_TO")
+        or settings.RESEND_REPLY_TO
+        or ""
+    ).strip()
     env_resend_key = (os.getenv("RESEND_API_KEY") or settings.RESEND_API_KEY or "").strip()
     env_webhook_secret = (
         os.getenv("RESEND_WEBHOOK_SECRET") or settings.RESEND_WEBHOOK_SECRET or ""
+    ).strip()
+
+    env_provider = (
+        os.getenv("EMAIL_PROVIDER") or settings.EMAIL_PROVIDER or "gmail_api"
+    ).strip().lower()
+    google_client_id = (
+        os.getenv("GOOGLE_CLIENT_ID") or settings.GOOGLE_CLIENT_ID or ""
+    ).strip()
+    google_client_secret = (
+        os.getenv("GOOGLE_CLIENT_SECRET") or settings.GOOGLE_CLIENT_SECRET or ""
+    ).strip()
+    google_refresh_token = (
+        os.getenv("GOOGLE_REFRESH_TOKEN") or settings.GOOGLE_REFRESH_TOKEN or ""
+    ).strip()
+    google_redirect_uri = (
+        os.getenv("GOOGLE_REDIRECT_URI")
+        or settings.GOOGLE_REDIRECT_URI
+        or "https://developers.google.com/oauthplayground"
     ).strip()
 
     db_resend_key = decrypt_secret(db_row.resend_api_key_encrypted) if db_row else None
@@ -216,12 +248,18 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         if db_row and db_row.sender_email
         else ""
     )
+    use_gmail = env_provider == "gmail_api" or (
+        env_provider == "auto"
+        and bool(google_client_id and google_client_secret and google_refresh_token)
+    )
+    active_provider = "GMAIL_API" if use_gmail else "RESEND"
+
     from_email = (parsed_from_email or db_sender_email or "").strip().lower()
     from_name = (
         parsed_from_name
         or (db_row.sender_name if db_row and db_row.sender_name else "")
         or env_from_name
-        or "RGMCET CSE Department"
+        or "Assignment Team Registration Portal"
     ).strip()
     reply_to = (
         env_reply_to
@@ -229,8 +267,23 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         or ""
     ).strip()
 
-    sender_valid, sender_error = validate_sender_email(from_email)
-    resend_configured = bool(resend_api_key.startswith("re_") and sender_valid)
+    sender_valid, sender_error = validate_sender_email(
+        from_email, provider=active_provider
+    )
+    gmail_configured = bool(
+        use_gmail
+        and google_client_id
+        and google_client_secret
+        and google_refresh_token
+        and sender_valid
+    )
+    resend_only_configured = bool(resend_api_key.startswith("re_") and sender_valid)
+    email_configured = gmail_configured if use_gmail else resend_only_configured
+    if use_gmail and not gmail_configured and not sender_error:
+        sender_error = (
+            "Gmail API OAuth configuration incomplete: set GOOGLE_CLIENT_ID, "
+            "GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, and EMAIL_FROM."
+        )
     has_webhook_secret = bool(env_webhook_secret)
 
     timeout_raw = (
@@ -256,17 +309,24 @@ def get_effective_email_config(db: Session | None = None) -> dict:
         "from_name": from_name,
         "reply_to": reply_to or None,
         "sender_error": sender_error,
+        "active_provider": active_provider,
+        "google_client_id": google_client_id,
+        "google_client_secret": google_client_secret,
+        "google_refresh_token": google_refresh_token,
+        "google_redirect_uri": google_redirect_uri,
+        "gmail_configured": gmail_configured,
         "resend_api_key": resend_api_key,
-        "has_resend_api_key": bool(resend_api_key.startswith("re_")),
+        "has_resend_api_key": bool(resend_api_key.startswith("re_")) or gmail_configured,
         "has_webhook_secret": has_webhook_secret,
-        "primary_provider": "RESEND",
+        "primary_provider": active_provider,
         "fallback_provider": None,
-        "resend_configured": resend_configured,
-        "resend_status": "CONFIGURED" if resend_configured else "UNCONFIGURED",
-        "config_status": "ACTIVE" if resend_configured else "UNCONFIGURED",
+        "email_configured": email_configured,
+        "resend_configured": email_configured,
+        "resend_status": "CONFIGURED" if email_configured else "UNCONFIGURED",
+        "config_status": "ACTIVE" if email_configured else "UNCONFIGURED",
         "source": (
             "environment"
-            if (env_resend_key or parsed_from_email)
+            if (env_resend_key or parsed_from_email or google_client_id)
             else (
                 "database"
                 if db_row and (db_row.sender_email or db_row.resend_api_key_encrypted)
@@ -286,7 +346,7 @@ def get_email_config_status(db: Session) -> dict:
     domain_warning: str | None = None
     if cfg.get("sender_error"):
         domain_warning = cfg["sender_error"]
-    elif sender_domain and db is not None:
+    elif cfg.get("active_provider") != "GMAIL_API" and sender_domain and db is not None:
         try:
             recent_403 = (
                 db.query(EmailLog.error_message)
@@ -314,7 +374,7 @@ def get_email_config_status(db: Session) -> dict:
         "reply_to_email": cfg["reply_to"],
         "has_resend_api_key": cfg["has_resend_api_key"],
         "has_webhook_secret": cfg["has_webhook_secret"],
-        "primary_provider": "RESEND",
+        "primary_provider": cfg.get("active_provider", "GMAIL_API"),
         "resend_status": cfg["resend_status"],
         "config_status": "DOMAIN_UNVERIFIED" if domain_warning else cfg["config_status"],
         "domain_verification_warning": domain_warning,
@@ -400,11 +460,134 @@ def _probe_resend_connectivity(
     return False, last_err
 
 
+def _get_gmail_access_token(cfg: dict, *, force_refresh: bool = False) -> str:
+    """Exchange GOOGLE_REFRESH_TOKEN for a short-lived Gmail API access token with in-memory caching."""
+    client_id = (cfg.get("google_client_id") or "").strip()
+    client_secret = (cfg.get("google_client_secret") or "").strip()
+    refresh_token = (cfg.get("google_refresh_token") or "").strip()
+    if not client_id or not client_secret or not refresh_token:
+        raise RuntimeError(
+            "Gmail API OAuth credentials incomplete: set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REFRESH_TOKEN."
+        )
+
+    now = time.monotonic()
+    with _gmail_token_lock:
+        if (
+            not force_refresh
+            and _gmail_token_cache.get("access_token")
+            and _gmail_token_cache.get("client_id") == client_id
+            and float(_gmail_token_cache.get("expires_at") or 0.0) > now + 30.0
+        ):
+            return str(_gmail_token_cache["access_token"])
+
+        timeout = float(cfg.get("timeout") or 30.0)
+        try:
+            with httpx.Client(timeout=httpx.Timeout(timeout, connect=10.0)) as client:
+                resp = client.post(
+                    GOOGLE_OAUTH_TOKEN_URL,
+                    data={
+                        "client_id": client_id,
+                        "client_secret": client_secret,
+                        "refresh_token": refresh_token,
+                        "grant_type": "refresh_token",
+                    },
+                )
+        except httpx.TimeoutException as exc:
+            raise RuntimeError("Timed out refreshing Google OAuth access token.") from exc
+        except httpx.RequestError as exc:
+            raise RuntimeError(
+                f"Unable to reach Google OAuth token endpoint ({type(exc).__name__})."
+            ) from exc
+
+        if resp.status_code >= 400:
+            err_code = ""
+            err_desc = ""
+            try:
+                err_data = resp.json()
+                err_code = str(err_data.get("error") or "")
+                err_desc = str(err_data.get("error_description") or "")
+            except Exception:
+                err_desc = resp.text[:200]
+            err_desc = _sanitize_secret(
+                _sanitize_secret(err_desc, client_secret), refresh_token
+            )
+            if err_code == "invalid_grant":
+                raise RuntimeError(
+                    "Google OAuth refresh token expired or revoked (invalid_grant). "
+                    "Re-authorize via OAuth Playground and update GOOGLE_REFRESH_TOKEN."
+                )
+            raise RuntimeError(
+                f"Google OAuth token refresh failed (HTTP {resp.status_code} {err_code}): {err_desc[:200]}"
+            )
+
+        data = resp.json()
+        access_token = str(data.get("access_token") or "").strip()
+        if not access_token:
+            raise RuntimeError("Google OAuth token endpoint did not return an access_token.")
+        expires_in = int(data.get("expires_in") or 3600)
+        _gmail_token_cache["access_token"] = access_token
+        _gmail_token_cache["expires_at"] = time.monotonic() + max(60, expires_in - 60)
+        _gmail_token_cache["client_id"] = client_id
+        return access_token
+
+
+def _probe_gmail_connectivity(cfg: dict) -> tuple[bool, str]:
+    """Verify Google OAuth refresh token exchange and HTTPS connectivity to Gmail API."""
+    try:
+        _get_gmail_access_token(cfg, force_refresh=True)
+        return True, f"Connected and authenticated to Gmail REST API over HTTPS ({cfg.get('from_email')})."
+    except Exception as exc:
+        return False, str(exc)[:300]
+
+
 def verify_resend_configuration(
     db: Session | None = None, *, check_connectivity: bool = True
 ) -> dict:
-    """Validate Resend API key, sender email domain, connectivity, and webhook configuration."""
+    """Validate active email provider (Gmail API or Resend), sender email, and connectivity."""
     cfg = get_effective_email_config(db)
+    if cfg.get("active_provider") == "GMAIL_API":
+        if cfg.get("sender_error"):
+            return {
+                "ok": False,
+                "message": cfg["sender_error"],
+                "resend_configured": False,
+                "has_resend_api_key": False,
+                "has_webhook_secret": cfg["has_webhook_secret"],
+                "sender_email": cfg["from_email"],
+                "reply_to_email": cfg["reply_to"],
+            }
+        if not cfg.get("gmail_configured"):
+            return {
+                "ok": False,
+                "message": "Gmail API OAuth configuration incomplete: set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, and EMAIL_FROM.",
+                "resend_configured": False,
+                "has_resend_api_key": False,
+                "has_webhook_secret": cfg["has_webhook_secret"],
+                "sender_email": cfg["from_email"],
+                "reply_to_email": cfg["reply_to"],
+            }
+        if check_connectivity:
+            conn_ok, conn_msg = _probe_gmail_connectivity(cfg)
+            if not conn_ok:
+                return {
+                    "ok": False,
+                    "message": conn_msg,
+                    "resend_configured": False,
+                    "has_resend_api_key": True,
+                    "has_webhook_secret": cfg["has_webhook_secret"],
+                    "sender_email": cfg["from_email"],
+                    "reply_to_email": cfg["reply_to"],
+                }
+        return {
+            "ok": True,
+            "message": f"Gmail REST API (OAuth2 HTTPS) is configured and authenticated ({cfg['from_email']}).",
+            "resend_configured": True,
+            "has_resend_api_key": True,
+            "has_webhook_secret": cfg["has_webhook_secret"],
+            "sender_email": cfg["from_email"],
+            "reply_to_email": cfg["reply_to"],
+        }
+
     if not cfg["has_resend_api_key"]:
         return {
             "ok": False,
@@ -468,6 +651,14 @@ def build_team_confirmation_text(team: Team, recipient: TeamMember) -> str:
         members_sorted[0] if members_sorted else None,
     )
     leader_name = leader_member.student_name if leader_member else ""
+    alloc = getattr(team, "faculty_allocation", None)
+    faculty_obj = getattr(alloc, "faculty", None) if alloc is not None else None
+    faculty_line = (
+        f"Faculty Guide: {faculty_obj.name}\n"
+        f"Faculty Approval Status: {getattr(team, 'approval_status', 'PENDING') or 'PENDING'}\n"
+        if faculty_obj is not None
+        else f"Faculty Approval Status: {getattr(team, 'approval_status', 'NOT_SELECTED') or 'NOT_SELECTED'}\n"
+    )
 
     table_lines = [
         "| S.No | Student Name | Registration Number | Mobile Number | Email Address |",
@@ -486,7 +677,8 @@ def build_team_confirmation_text(team: Team, recipient: TeamMember) -> str:
         f"Team Number: {team.team_number}\n"
         f"Group: {team.group_name}\n"
         f"Team Leader Name: {leader_name}\n"
-        f"Team Size: {team.team_size}\n\n"
+        f"Team Size: {team.team_size}\n"
+        f"{faculty_line}\n"
         "Complete Team Details:\n\n"
         f"{table_block}\n\n"
         "Regards,\n"
@@ -753,15 +945,99 @@ def _resend_http_send(msg: EmailMessage, cfg: dict) -> str | None:
     raise last_exc or RuntimeError("Resend API request failed.")
 
 
+def _gmail_api_send(msg: EmailMessage, cfg: dict) -> str | None:
+    """Send an EmailMessage via Gmail REST API over HTTPS (port 443) using OAuth2 refresh token."""
+    if not msg.get("Message-ID"):
+        domain = _extract_sender_domain(cfg.get("from_email")) or "rgmcet.edu.in"
+        msg["Message-ID"] = f"<portal-{int(time.time() * 1000)}-{os.urandom(4).hex()}@{domain}>"
+
+    raw_encoded = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+    timeout = float(cfg.get("timeout") or settings.EMAIL_TIMEOUT_SECONDS or 30)
+    max_retries = int(cfg.get("max_retries") or settings.EMAIL_MAX_RETRIES or 3)
+    http_timeout = httpx.Timeout(timeout, connect=10.0, read=timeout, write=timeout, pool=5.0)
+
+    last_exc: Exception | None = None
+    force_refresh = False
+    for attempt in range(1, max_retries + 1):
+        access_token = _get_gmail_access_token(cfg, force_refresh=force_refresh)
+        force_refresh = False
+        try:
+            with httpx.Client(timeout=http_timeout) as client:
+                resp = client.post(
+                    GMAIL_API_SEND_URL,
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json",
+                    },
+                    json={"raw": raw_encoded},
+                )
+        except httpx.TimeoutException as exc:
+            last_exc = RuntimeError("Gmail API request timed out.")
+            if attempt < max_retries:
+                time.sleep(min(1.0 * (2 ** (attempt - 1)), 8.0))
+                continue
+            raise last_exc from exc
+        except httpx.RequestError as exc:
+            last_exc = RuntimeError(f"Gmail API network error ({type(exc).__name__}).")
+            if attempt < max_retries:
+                time.sleep(min(1.0 * (2 ** (attempt - 1)), 8.0))
+                continue
+            raise last_exc from exc
+
+        if resp.status_code == 401 and attempt < max_retries:
+            force_refresh = True
+            continue
+
+        if resp.status_code in (429, 500, 502, 503, 504):
+            detail = _sanitize_secret(resp.text[:300], access_token)
+            last_exc = RuntimeError(f"Gmail API HTTP {resp.status_code}: {detail}")
+            if attempt < max_retries:
+                retry_after_raw = resp.headers.get("retry-after")
+                try:
+                    delay = (
+                        max(1.0, min(float(retry_after_raw), 10.0))
+                        if retry_after_raw
+                        else min(1.0 * (2 ** (attempt - 1)), 8.0)
+                    )
+                except ValueError:
+                    delay = min(1.0 * (2 ** (attempt - 1)), 8.0)
+                time.sleep(delay)
+                continue
+            raise last_exc
+
+        if resp.status_code >= 400:
+            detail = _sanitize_secret(resp.text[:400], access_token)
+            if resp.status_code == 403 and "quota" in detail.lower():
+                raise RuntimeError(f"Gmail API sending quota exceeded: {detail[:250]}")
+            raise RuntimeError(f"Gmail API HTTP {resp.status_code}: {detail[:300]}")
+
+        try:
+            data = resp.json()
+            return str(data.get("id")) if isinstance(data, dict) and data.get("id") else None
+        except Exception:
+            return None
+
+    raise last_exc or RuntimeError("Gmail API send failed.")
+
+
 def _dispatch_via_resend(
     msg: EmailMessage,
     cfg: dict,
     send_fn: Callable[[EmailMessage], None] | None = None,
 ) -> tuple[str, str | None]:
-    """Dispatch message exclusively via Resend HTTPS API (or injected test sender)."""
+    """Dispatch message via active email provider (Gmail REST API or Resend HTTPS API) or injected test sender."""
     if send_fn is not None:
         send_fn(msg)
-        return "RESEND", None
+        return cfg.get("active_provider") or "GMAIL_API", None
+
+    if cfg.get("active_provider") == "GMAIL_API":
+        if not cfg.get("gmail_configured"):
+            raise RuntimeError(
+                cfg.get("sender_error")
+                or "Gmail API OAuth is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, and EMAIL_FROM."
+            )
+        msg_id = _gmail_api_send(msg, cfg)
+        return "GMAIL_API", msg_id
 
     if not cfg.get("resend_configured"):
         raise RuntimeError(
@@ -1056,6 +1332,55 @@ def retry_all_failed_emails(
     }
 
 
+def preview_bulk_student_emails(db: Session) -> dict:
+    """Compute pre-send recipient breakdown across all registered 2P/3P/4P team members."""
+    members = (
+        db.query(TeamMember)
+        .join(Team, Team.id == TeamMember.team_id)
+        .options(joinedload(TeamMember.student))
+        .filter(Team.team_size.in_((2, 3, 4)))
+        .all()
+    )
+    total_registered_students = len(members)
+    seen_emails: set[str] = set()
+    duplicate_addresses = 0
+    missing_addresses = 0
+    valid_by_email: list[str] = []
+
+    for m in members:
+        addr = _resolve_member_email(m)
+        if not addr or not VALID_EMAIL_RE.match(addr):
+            missing_addresses += 1
+            continue
+        if addr in seen_emails:
+            duplicate_addresses += 1
+            continue
+        seen_emails.add(addr)
+        valid_by_email.append(addr)
+
+    sent_emails = {
+        (row[0] or "").strip().lower()
+        for row in db.query(EmailLog.recipient_email)
+        .filter(
+            EmailLog.notification_type == "TEAM_REGISTRATION",
+            EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")),
+        )
+        .all()
+        if row[0]
+    }
+    already_sent_count = sum(1 for addr in valid_by_email if addr in sent_emails)
+    eligible_recipients = len(valid_by_email) - already_sent_count
+
+    return {
+        "total_registered_students": total_registered_students,
+        "valid_email_addresses": len(valid_by_email),
+        "duplicate_addresses": duplicate_addresses,
+        "missing_addresses": missing_addresses,
+        "already_sent_count": already_sent_count,
+        "eligible_recipients": eligible_recipients,
+    }
+
+
 def send_all_registered_team_emails(
     db: Session,
     send_fn: Callable[[EmailMessage], None] | None = None,
@@ -1093,6 +1418,55 @@ def send_all_registered_team_emails(
         "sent_now": sent_now,
         "failed_now": failed_now,
         "skipped_already_sent": skipped_already_sent,
+    }
+
+
+def preview_bulk_student_emails(db: Session) -> dict:
+    """Compute pre-send recipient breakdown across all registered 2P/3P/4P team members."""
+    members = (
+        db.query(TeamMember)
+        .join(Team, Team.id == TeamMember.team_id)
+        .options(joinedload(TeamMember.student))
+        .filter(Team.team_size.in_((2, 3, 4)))
+        .all()
+    )
+    total_registered_students = len(members)
+    seen_emails: set[str] = set()
+    duplicate_addresses = 0
+    missing_addresses = 0
+    valid_by_email: list[str] = []
+
+    for m in members:
+        addr = _resolve_member_email(m)
+        if not addr or not VALID_EMAIL_RE.match(addr):
+            missing_addresses += 1
+            continue
+        if addr in seen_emails:
+            duplicate_addresses += 1
+            continue
+        seen_emails.add(addr)
+        valid_by_email.append(addr)
+
+    sent_emails = {
+        (row[0] or "").strip().lower()
+        for row in db.query(EmailLog.recipient_email)
+        .filter(
+            EmailLog.notification_type == "TEAM_REGISTRATION",
+            EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")),
+        )
+        .all()
+        if row[0]
+    }
+    already_sent_count = sum(1 for addr in valid_by_email if addr in sent_emails)
+    eligible_recipients = len(valid_by_email) - already_sent_count
+
+    return {
+        "total_registered_students": total_registered_students,
+        "valid_email_addresses": len(valid_by_email),
+        "duplicate_addresses": duplicate_addresses,
+        "missing_addresses": missing_addresses,
+        "already_sent_count": already_sent_count,
+        "eligible_recipients": eligible_recipients,
     }
 
 

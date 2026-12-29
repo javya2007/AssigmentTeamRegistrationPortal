@@ -288,3 +288,68 @@ def test_bulk_890_students_enqueue_and_dispatch(db_session):
     assert len(sent_recipients) == 891
     assert len(set(sent_recipients)) == 891
 
+
+def test_gmail_api_oauth_refresh_and_send(db_session, monkeypatch):
+    monkeypatch.setenv("EMAIL_PROVIDER", "gmail_api")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id.apps.googleusercontent.com")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("GOOGLE_REFRESH_TOKEN", "1//test-refresh-token")
+    monkeypatch.setenv("EMAIL_FROM", "24091a0511@rgmcet.edu.in")
+    monkeypatch.setenv("EMAIL_FROM_NAME", "Assignment Team Registration Portal")
+    monkeypatch.setenv("EMAIL_REPLY_TO", "24091a0511@rgmcet.edu.in")
+
+    # Reset in-memory token cache
+    email_svc._gmail_token_cache.update({"access_token": None, "expires_at": 0.0, "client_id": None})
+
+    cfg = email_svc.get_effective_email_config(db_session)
+    assert cfg["active_provider"] == "GMAIL_API"
+    assert cfg["gmail_configured"] is True
+    assert cfg["from_email"] == "24091a0511@rgmcet.edu.in"
+    assert cfg["sender_error"] is None
+
+    calls = []
+
+    class FakeResp:
+        def __init__(self, status_code, payload, headers=None):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+            self.headers = headers or {}
+
+        def json(self):
+            return self._payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, **kwargs):
+            calls.append((url, kwargs))
+            if "oauth2.googleapis.com/token" in url:
+                return FakeResp(200, {"access_token": "ya29.test-access-token", "expires_in": 3600})
+            if "gmail.googleapis.com/gmail/v1/users/me/messages/send" in url:
+                assert kwargs["headers"]["Authorization"] == "Bearer ya29.test-access-token"
+                assert "raw" in kwargs["json"]
+                return FakeResp(200, {"id": "18f0abc123gmail"})
+            raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr(email_svc.httpx, "Client", FakeClient)
+
+    verify_res = email_svc.verify_resend_configuration(db_session, check_connectivity=True)
+    assert verify_res["ok"] is True
+    assert "Gmail REST API" in verify_res["message"]
+
+    test_res = email_svc.send_resend_test_email(
+        db_session, recipient_email="24091a0511@rgmcet.edu.in"
+    )
+    assert test_res["ok"] is True
+    assert test_res["test_email_sent"] is True
+    assert test_res["provider_message_id"] == "18f0abc123gmail"
+
+

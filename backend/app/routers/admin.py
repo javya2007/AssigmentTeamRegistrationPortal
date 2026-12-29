@@ -41,6 +41,7 @@ from app.schemas import (
     AdminTeamApprovalsResponse,
     AdminWeeklyActivityMonitoringResponse,
     BatchStudentImportResponse,
+    BulkEmailPreviewResponse,
     BulkEmailRetryResponse,
     ClearAllTeamsResponse,
     EmailConfigStatusResponse,
@@ -63,6 +64,7 @@ from app.security import hash_secret
 from app.services.batch_student_import_service import process_batch_student_import
 from app.services.email_service import (
     get_email_config_status,
+    preview_bulk_student_emails,
     resend_single_email_log,
     retry_all_failed_emails,
     save_email_config,
@@ -1680,6 +1682,17 @@ def retry_team_emails(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
     return TeamEmailRetryResponse(**result)
+
+
+@router.get(
+    "/emails/preview-bulk",
+    response_model=BulkEmailPreviewResponse,
+)
+def preview_bulk_emails(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return BulkEmailPreviewResponse(**preview_bulk_student_emails(db))
 
 
 @router.post(

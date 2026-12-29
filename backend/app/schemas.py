@@ -495,6 +495,15 @@ class BulkEmailRetryResponse(BaseModel):
     skipped_already_sent: int
 
 
+class BulkEmailPreviewResponse(BaseModel):
+    total_registered_students: int
+    valid_email_addresses: int
+    duplicate_addresses: int
+    missing_addresses: int
+    already_sent_count: int
+    eligible_recipients: int
+
+
 class AdminEmailOverviewResponse(BaseModel):
     total_emails: int
     eligible_students_count: int = 0
@@ -529,7 +538,7 @@ class EmailConfigStatusResponse(BaseModel):
     reply_to_email: str | None = None
     has_resend_api_key: bool = False
     has_webhook_secret: bool = False
-    primary_provider: Literal["RESEND"] = "RESEND"
+    primary_provider: Literal["GMAIL_API", "RESEND"] = "GMAIL_API"
     resend_status: str = "UNCONFIGURED"
     config_status: str = "UNCONFIGURED"
     domain_verification_warning: str | None = None

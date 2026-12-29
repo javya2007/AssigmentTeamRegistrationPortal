@@ -42,6 +42,8 @@ export default function AdminEmailNotificationsPage() {
   const [retryingAll, setRetryingAll] = useState(false)
   const [sendingAll, setSendingAll] = useState(false)
   const [confirmSendAllOpen, setConfirmSendAllOpen] = useState(false)
+  const [bulkPreview, setBulkPreview] = useState(null)
+  const [loadingPreview, setLoadingPreview] = useState(false)
   const [batchLimit, setBatchLimit] = useState('')
   const [resendingId, setResendingId] = useState(null)
   const [detailLog, setDetailLog] = useState(null)
@@ -337,7 +339,14 @@ export default function AdminEmailNotificationsPage() {
               domainBlocked ||
               (overview?.eligible_students_count || 0) === 0
             }
-            onClick={() => setConfirmSendAllOpen(true)}
+            onClick={() => {
+              setConfirmSendAllOpen(true)
+              setLoadingPreview(true)
+              api.previewBulkEmails()
+                .then((p) => setBulkPreview(p))
+                .catch(() => setBulkPreview(null))
+                .finally(() => setLoadingPreview(false))
+            }}
             title={domainBlocked ? domainWarning : undefined}
             className="btn-secondary py-2.5 px-4 text-xs sm:text-sm disabled:opacity-50"
           >
@@ -943,7 +952,7 @@ export default function AdminEmailNotificationsPage() {
       <ConfirmDialog
         open={confirmSendAllOpen}
         title="Send Notifications to All Registered Students?"
-        message={`This will send individual emails via Resend HTTPS API to ${overview?.eligible_students_count ?? 0} eligible registered student(s) using their email addresses in PostgreSQL. Students who already received an email will be skipped automatically.`}
+        message={`This will send individual emails via ${configStatus?.primary_provider === 'GMAIL_API' ? 'Gmail HTTPS API' : 'Resend HTTPS API'} to eligible registered students using their email addresses in PostgreSQL. Students who already received an email will be skipped automatically.`}
         confirmLabel="Confirm & Send Emails"
         cancelLabel="Cancel"
         loadingLabel="Sending..."
@@ -952,7 +961,26 @@ export default function AdminEmailNotificationsPage() {
           if (!sendingAll) setConfirmSendAllOpen(false)
         }}
         onConfirm={handleConfirmSendAll}
-      />
+      >
+        <div className="mt-2 rounded-xl border border-slate-200 bg-[#F5F7FC] p-3 text-xs space-y-1.5">
+          {loadingPreview ? (
+            <p className="text-slate-500">Calculating student email summary...</p>
+          ) : bulkPreview ? (
+            <div className="grid grid-cols-2 gap-2">
+              <div>Total Registered Students: <strong>{bulkPreview.total_registered_students}</strong></div>
+              <div>Valid Email Addresses: <strong className="text-emerald-700">{bulkPreview.valid_email_addresses}</strong></div>
+              <div>Duplicate Addresses: <strong>{bulkPreview.duplicate_addresses}</strong></div>
+              <div>Missing/Invalid Addresses: <strong className="text-amber-700">{bulkPreview.missing_addresses}</strong></div>
+              <div>Already Sent (Skipped): <strong>{bulkPreview.already_sent_count}</strong></div>
+              <div>Eligible Recipients: <strong className="text-[#010D47]">{bulkPreview.eligible_recipients}</strong></div>
+            </div>
+          ) : (
+            <p className="text-slate-600">
+              Eligible recipients: <strong>{overview?.eligible_students_count ?? 0}</strong>
+            </p>
+          )}
+        </div>
+      </ConfirmDialog>
     </div>
   )
 }
