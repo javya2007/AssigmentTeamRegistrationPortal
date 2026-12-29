@@ -291,6 +291,8 @@ export default function FacultyDashboardPage() {
   const [savingEval, setSavingEval] = useState(false)
 
   const academicYearFilterRef = useRef(academicYearFilter)
+  const mutationLockRef = useRef(false)
+  const mutationSeqRef = useRef(0)
   useEffect(() => {
     academicYearFilterRef.current = academicYearFilter
   }, [academicYearFilter])
@@ -300,6 +302,7 @@ export default function FacultyDashboardPage() {
       if (!silent) setLoading(false)
       return
     }
+    const startSeq = mutationSeqRef.current
     if (!silent) {
       setLoading(true)
       setError('')
@@ -308,17 +311,18 @@ export default function FacultyDashboardPage() {
     // Load secondary modules independently so primary assigned teams render immediately
     api.getFacultyWeeklyActivities()
       .then((weeklyRes) => {
-        if (weeklyRes) setWeeklyData(weeklyRes)
+        if (weeklyRes && mutationSeqRef.current === startSeq) setWeeklyData(weeklyRes)
       })
       .catch(() => null)
     api.getFacultyVisits(academicYearFilterRef.current)
       .then((visitsRes) => {
-        if (visitsRes) setVisitsData(visitsRes)
+        if (visitsRes && mutationSeqRef.current === startSeq) setVisitsData(visitsRes)
       })
       .catch(() => null)
 
     try {
       const dashData = await api.getFacultyPortalDashboard()
+      if (mutationSeqRef.current !== startSeq) return
       setDashboard(dashData)
       const resolvedTeams = dashData?.allocated_teams || []
       setMyTeams(resolvedTeams)
@@ -338,7 +342,7 @@ export default function FacultyDashboardPage() {
 
   useAutoRefresh(() => loadDashboard({ silent: true }), {
     intervalMs: 10000,
-    enabled: Boolean(user),
+    enabled: Boolean(user) && !decidingApproval && !decidingTitle && !finalAccepting && !clearingAll,
   })
 
   const visitsFilterMountRef = useRef(false)
@@ -444,7 +448,9 @@ export default function FacultyDashboardPage() {
   }
 
   const handleConfirmApprove = async () => {
-    if (!approveTarget || decidingApproval) return
+    if (!approveTarget || decidingApproval || mutationLockRef.current) return
+    mutationLockRef.current = true
+    mutationSeqRef.current += 1
     const targetTeam = approveTarget
     const previousTeams = myTeams
     setDecidingApproval(true)
@@ -462,44 +468,54 @@ export default function FacultyDashboardPage() {
     }
     try {
       const res = await api.approveFacultyTeam(targetTeam.team_id)
+      mutationSeqRef.current += 1
       setNotice(
         `Team ${res.team_number} approved provisionally. Complete all decisions and match student count to finalize.`
       )
       void loadDashboard({ silent: true })
     } catch (err) {
+      mutationSeqRef.current += 1
       setMyTeams(previousTeams)
       setError(err.message || 'Unable to approve team.')
     } finally {
+      mutationLockRef.current = false
       setDecidingApproval(false)
     }
   }
 
   const handleConfirmFinalAccept = async () => {
-    if (!finalAcceptTargetYear) return
+    if (!finalAcceptTargetYear || finalAccepting || mutationLockRef.current) return
+    mutationLockRef.current = true
+    mutationSeqRef.current += 1
     setFinalAccepting(true)
     setError('')
     setNotice('')
     try {
       const res = await api.finalAcceptFacultyTeams(finalAcceptTargetYear)
+      mutationSeqRef.current += 1
       setFinalAcceptTargetYear(null)
       setNotice(res.message || 'Final acceptance completed successfully.')
       void loadDashboard({ silent: true })
     } catch (err) {
+      mutationSeqRef.current += 1
       setError(err.message || 'Unable to complete final acceptance.')
       setFinalAcceptTargetYear(null)
     } finally {
+      mutationLockRef.current = false
       setFinalAccepting(false)
     }
   }
 
   const handleConfirmReject = async (e) => {
     e.preventDefault()
-    if (!rejectTarget || decidingApproval) return
+    if (!rejectTarget || decidingApproval || mutationLockRef.current) return
     const trimmed = rejectReason.trim()
     if (trimmed.length < 5) {
       setRejectError('Please provide a clear rejection reason (at least 5 characters).')
       return
     }
+    mutationLockRef.current = true
+    mutationSeqRef.current += 1
     const targetTeam = rejectTarget
     const previousTeams = myTeams
     setDecidingApproval(true)
@@ -517,67 +533,97 @@ export default function FacultyDashboardPage() {
     }
     try {
       const res = await api.rejectFacultyTeam(targetTeam.team_id, trimmed)
+      mutationSeqRef.current += 1
       setRejectTarget(null)
       setRejectReason('')
       setNotice(
         `Team ${res.team_number} rejected. Notification emails with your reason have been queued.`
       )
-      await loadDashboard({ silent: true })
+      void loadDashboard({ silent: true })
     } catch (err) {
+      mutationSeqRef.current += 1
       setMyTeams(previousTeams)
       setRejectError(err.message || 'Unable to reject team.')
     } finally {
+      mutationLockRef.current = false
       setDecidingApproval(false)
     }
   }
 
   const handleConfirmApproveTitle = async () => {
-    if (!titleApproveTarget) return
+    if (!titleApproveTarget || decidingTitle || mutationLockRef.current) return
+    mutationLockRef.current = true
+    mutationSeqRef.current += 1
+    const target = titleApproveTarget
     setDecidingTitle(true)
     setError('')
     setNotice('')
     try {
-      const res = await api.approveFacultyTeamTitle(titleApproveTarget.team_id)
+      const res = await api.approveFacultyTeamTitle(target.team_id)
+      mutationSeqRef.current += 1
       setTitleApproveTarget(null)
-      setNotice(`Approved project title "${res.current_title}" for Team ${titleApproveTarget.team_number}.`)
-      await loadDashboard()
+      setMyTeams((prev) =>
+        Array.isArray(prev)
+          ? prev.map((t) =>
+              t.team_id === target.team_id ? { ...t, project_title: res } : t
+            )
+          : prev
+      )
+      setNotice(`Approved project title "${res.current_title}" for Team ${target.team_number}.`)
+      void loadDashboard({ silent: true })
     } catch (err) {
+      mutationSeqRef.current += 1
       setError(err.message || 'Unable to approve project title.')
       setTitleApproveTarget(null)
     } finally {
+      mutationLockRef.current = false
       setDecidingTitle(false)
     }
   }
 
   const handleConfirmRejectTitle = async (e) => {
     e.preventDefault()
-    if (!titleRejectTarget) return
+    if (!titleRejectTarget || decidingTitle || mutationLockRef.current) return
     const r = titleRejectReason.trim()
     const s = titleSuggestions.trim()
     if (r.length < 5 || s.length < 5) {
       setTitleRejectError('Both rejection reason and faculty suggestions are required (min 5 characters each).')
       return
     }
+    mutationLockRef.current = true
+    mutationSeqRef.current += 1
+    const target = titleRejectTarget
     setDecidingTitle(true)
     setTitleRejectError('')
     setError('')
     setNotice('')
     try {
-      await api.rejectFacultyTeamTitle(titleRejectTarget.team_id, r, s)
+      const res = await api.rejectFacultyTeamTitle(target.team_id, r, s)
+      mutationSeqRef.current += 1
       setTitleRejectTarget(null)
       setTitleRejectReason('')
       setTitleSuggestions('')
-      setNotice(`Project title rejected with suggestions for Team ${titleRejectTarget.team_number}.`)
-      await loadDashboard()
+      setMyTeams((prev) =>
+        Array.isArray(prev)
+          ? prev.map((t) =>
+              t.team_id === target.team_id ? { ...t, project_title: res } : t
+            )
+          : prev
+      )
+      setNotice(`Project title rejected with suggestions for Team ${target.team_number}.`)
+      void loadDashboard({ silent: true })
     } catch (err) {
+      mutationSeqRef.current += 1
       setTitleRejectError(err.message || 'Unable to reject project title.')
     } finally {
+      mutationLockRef.current = false
       setDecidingTitle(false)
     }
   }
 
   const handleConfirmClearAllTeams = async (e) => {
     e.preventDefault()
+    if (clearingAll || mutationLockRef.current) return
     setClearError('')
     setError('')
     setNotice('')
@@ -585,22 +631,27 @@ export default function FacultyDashboardPage() {
       setClearError("Please type 'CLEAR MY TEAMS' to confirm.")
       return
     }
+    mutationLockRef.current = true
+    mutationSeqRef.current += 1
     setClearingAll(true)
     try {
       const res = await api.clearFacultyAssignedTeams(
         clearConfirmText.trim(),
         clearReason.trim() || null
       )
+      mutationSeqRef.current += 1
       setClearAllOpen(false)
       setClearConfirmText('')
       setClearReason('')
       setNotice(
         `${res.message} Affected teams: ${(res.affected_team_numbers || []).join(', ') || 'None'}.`
       )
-      await loadDashboard()
+      void loadDashboard({ silent: true })
     } catch (err) {
+      mutationSeqRef.current += 1
       setClearError(err.message || 'Unable to clear assigned teams.')
     } finally {
+      mutationLockRef.current = false
       setClearingAll(false)
     }
   }
