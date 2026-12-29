@@ -196,10 +196,10 @@ def get_effective_email_config(db: Session | None = None) -> dict:
     parsed_from_name, parsed_from_email = _parse_sender_value(raw_env_from)
 
     env_from_name = (
-        os.getenv("EMAIL_FROM_NAME")
-        or settings.EMAIL_FROM_NAME
-        or os.getenv("RESEND_FROM_NAME")
+        os.getenv("RESEND_FROM_NAME")
         or settings.RESEND_FROM_NAME
+        or os.getenv("EMAIL_FROM_NAME")
+        or settings.EMAIL_FROM_NAME
         or "RGMCET CSE Department"
     ).strip()
     env_reply_to = (os.getenv("RESEND_REPLY_TO") or settings.RESEND_REPLY_TO or "").strip()
@@ -1085,6 +1085,8 @@ def send_all_registered_team_emails(
         sent_now += res["sent_now"]
         failed_now += res["failed_now"]
         skipped_already_sent += res["skipped_already_sent"]
+        if send_fn is None and res["sent_now"] > 0:
+            time.sleep(0.08)
 
     return {
         "teams_processed": teams_processed,
@@ -1154,7 +1156,20 @@ def resend_single_email_log(
         db.rollback()
         raise
 
-    msg = build_individual_email_message(log.team, recipient, from_header)
+    if log.payload_json:
+        try:
+            data = json.loads(log.payload_json)
+            msg = EmailMessage()
+            msg["Subject"] = data.get("subject") or log.subject
+            msg["From"] = from_header
+            msg["To"] = addr
+            msg.set_content(data.get("text") or "")
+            if data.get("html"):
+                msg.add_alternative(data["html"], subtype="html")
+        except Exception:
+            msg = build_individual_email_message(log.team, recipient, from_header)
+    else:
+        msg = build_individual_email_message(log.team, recipient, from_header)
     try:
         provider_used, provider_msg_id = _dispatch_via_resend(
             msg, eff, send_fn=send_fn
