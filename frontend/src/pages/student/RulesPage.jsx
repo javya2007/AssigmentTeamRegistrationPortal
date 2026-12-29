@@ -12,11 +12,6 @@ const COLUMN_ONE_RULES = [
   },
   {
     num: 2,
-    title: 'Gender Composition',
-    text: 'Every team must include at least one Male and one Female student.',
-  },
-  {
-    num: 3,
     title: 'Team Leader',
     text: 'Only one student per team can submit the registration and will be considered the Team Leader.',
   },

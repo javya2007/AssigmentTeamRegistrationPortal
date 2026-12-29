@@ -498,6 +498,26 @@ def verify_database_connection() -> dict:
     }
 
 
+def ensure_performance_indexes(target_engine=None) -> None:
+    """Idempotently create helpful B-tree indexes for hot PostgreSQL queries."""
+    eng = target_engine or engine
+    if eng.dialect.name != "postgresql":
+        return
+    ddl_statements = (
+        "CREATE INDEX IF NOT EXISTS ix_teams_faculty_id ON teams (faculty_id)",
+        "CREATE INDEX IF NOT EXISTS ix_teams_approval_status ON teams (approval_status)",
+        "CREATE INDEX IF NOT EXISTS ix_teams_faculty_approval ON teams (faculty_id, approval_status)",
+        "CREATE INDEX IF NOT EXISTS ix_teams_final_accepted_at ON teams (final_accepted_at)",
+        "CREATE INDEX IF NOT EXISTS ix_students_year ON students (year)",
+    )
+    try:
+        with eng.begin() as conn:
+            for ddl in ddl_statements:
+                conn.execute(text(ddl))
+    except Exception:
+        logging.getLogger(__name__).exception("ensure_performance_indexes check failed")
+
+
 def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:

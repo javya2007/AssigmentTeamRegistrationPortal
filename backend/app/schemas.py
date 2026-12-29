@@ -407,12 +407,6 @@ class TeamSubmitRequest(BaseModel):
             raise ValueError(
                 "Duplicate LinkedIn profile URLs are not allowed within a team."
             )
-        if all(m.gender is not None for m in self.members):
-            genders = {m.gender for m in self.members}
-            if "Male" not in genders or "Female" not in genders:
-                raise ValueError(
-                    "Every team must include at least one Male and at least one Female member."
-                )
         return self
 
 

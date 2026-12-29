@@ -53,7 +53,6 @@ export default function FacultyGuidePage() {
         setSelectedFacultyId(res.selection.faculty_id)
       }
     } catch (err) {
-      console.error('[FacultyGuidePage] Failed to load faculty guide status:', err)
       setError(err?.message || 'Unable to load faculty guide selection status.')
       setErrorStatus(typeof err?.status === 'number' ? err.status : null)
     } finally {
@@ -89,7 +88,6 @@ export default function FacultyGuidePage() {
       setReselecting(false)
       await loadStatus({ silent: true })
     } catch (err) {
-      console.error('[FacultyGuidePage] Failed to submit faculty guide selection:', err)
       setConfirmOpen(false)
       setConfirmFaculty(null)
       setMeetingConfirmed(false)

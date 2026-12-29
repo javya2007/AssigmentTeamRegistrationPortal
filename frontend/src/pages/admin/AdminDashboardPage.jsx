@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   FileSpreadsheet,
@@ -64,22 +64,46 @@ export default function AdminDashboardPage() {
   const [serverFeedback, setServerFeedback] = useState(null)
   const [confirmStopTarget, setConfirmStopTarget] = useState(null)
 
+  const analyticsFiltersRef = useRef(analyticsFilters)
+  const weeklyFiltersRef = useRef(weeklyFilters)
+  useEffect(() => {
+    analyticsFiltersRef.current = analyticsFilters
+  }, [analyticsFilters])
+  useEffect(() => {
+    weeklyFiltersRef.current = weeklyFilters
+  }, [weeklyFilters])
+
   const loadStats = useCallback(({ silent = false } = {}) => {
     if (!silent) setLoading(true)
+
+    // Secondary modules load independently without blocking primary dashboard LCP
+    api.getAdminMonitoringOverview()
+      .then((monData) => {
+        if (monData) setMonitoring(monData)
+      })
+      .catch(() => null)
+    api.getAdminFacultyMonitoringAnalytics(analyticsFiltersRef.current)
+      .then((faData) => {
+        if (faData) setFacultyAnalytics(faData)
+      })
+      .catch(() => null)
+    api.getAdminWeeklyActivityMonitoring(weeklyFiltersRef.current)
+      .then((wmData) => {
+        if (wmData) setWeeklyMonitoring(wmData)
+      })
+      .catch(() => null)
+    api.getFacultyOverview()
+      .then((facData) => {
+        setFacultyOverview(facData)
+      })
+      .catch(() => null)
+
     return Promise.all([
       api.getAdminStats(),
-      api.getAdminMonitoringOverview().catch(() => null),
-      api.getAdminFacultyMonitoringAnalytics(analyticsFilters).catch(() => null),
-      api.getAdminWeeklyActivityMonitoring(weeklyFilters).catch(() => null),
-      api.getFacultyOverview().catch(() => null),
       api.getAdminServerStatus().catch(() => null),
     ])
-      .then(([stData, monData, faData, wmData, facData, srvData]) => {
+      .then(([stData, srvData]) => {
         setStats(stData)
-        if (monData) setMonitoring(monData)
-        if (faData) setFacultyAnalytics(faData)
-        if (wmData) setWeeklyMonitoring(wmData)
-        setFacultyOverview(facData)
         if (srvData) setServerStatus(srvData)
       })
       .catch((err) => {
@@ -88,7 +112,41 @@ export default function AdminDashboardPage() {
       .finally(() => {
         if (!silent) setLoading(false)
       })
-  }, [analyticsFilters, weeklyFilters])
+  }, [])
+
+  const analyticsMountRef = useRef(false)
+  useEffect(() => {
+    if (!analyticsMountRef.current) {
+      analyticsMountRef.current = true
+      return undefined
+    }
+    let active = true
+    api.getAdminFacultyMonitoringAnalytics(analyticsFilters)
+      .then((faData) => {
+        if (active && faData) setFacultyAnalytics(faData)
+      })
+      .catch(() => null)
+    return () => {
+      active = false
+    }
+  }, [analyticsFilters])
+
+  const weeklyMountRef = useRef(false)
+  useEffect(() => {
+    if (!weeklyMountRef.current) {
+      weeklyMountRef.current = true
+      return undefined
+    }
+    let active = true
+    api.getAdminWeeklyActivityMonitoring(weeklyFilters)
+      .then((wmData) => {
+        if (active && wmData) setWeeklyMonitoring(wmData)
+      })
+      .catch(() => null)
+    return () => {
+      active = false
+    }
+  }, [weeklyFilters])
 
   const refreshServerStatus = async () => {
     const srvData = await api.getAdminServerStatus().catch(() => null)

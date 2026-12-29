@@ -351,11 +351,6 @@ export function validateTeamDraft(members, teamSize) {
     }
   })
 
-  const genders = new Set(members.map((m) => m.gender).filter(Boolean))
-  if (members.every((m) => m.gender) && (!genders.has('Male') || !genders.has('Female'))) {
-    teamErrors.push('Every team must include at least one Male and one Female member.')
-  }
-
   const hasFieldErrors = memberErrors.some((err) => Object.keys(err).length > 0)
   return {
     isValid: !hasFieldErrors && teamErrors.length === 0,

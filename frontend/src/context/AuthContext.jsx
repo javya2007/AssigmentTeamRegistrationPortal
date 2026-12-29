@@ -63,16 +63,19 @@ export function AuthProvider({ children }) {
   }, [])
 
   const refreshSession = useCallback(async () => {
-    await checkPortalStatus()
     const token = getAuthToken()
     if (!token) {
       setUser(null)
       setAuthError('')
       setLoading(false)
+      void checkPortalStatus()
       return null
     }
     try {
-      const me = await api.getMe()
+      const [me] = await Promise.all([
+        api.getMe(),
+        checkPortalStatus(),
+      ])
       setUser(me)
       setAuthError('')
       return me

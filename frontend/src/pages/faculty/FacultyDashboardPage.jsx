@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import {
   BookOpen,
@@ -290,6 +290,11 @@ export default function FacultyDashboardPage() {
   })
   const [savingEval, setSavingEval] = useState(false)
 
+  const academicYearFilterRef = useRef(academicYearFilter)
+  useEffect(() => {
+    academicYearFilterRef.current = academicYearFilter
+  }, [academicYearFilter])
+
   const loadDashboard = useCallback(async ({ silent = false } = {}) => {
     if (!user) {
       if (!silent) setLoading(false)
@@ -299,20 +304,27 @@ export default function FacultyDashboardPage() {
       setLoading(true)
       setError('')
     }
+
+    // Load secondary modules independently so primary assigned teams render immediately
+    api.getFacultyWeeklyActivities()
+      .then((weeklyRes) => {
+        if (weeklyRes) setWeeklyData(weeklyRes)
+      })
+      .catch(() => null)
+    api.getFacultyVisits(academicYearFilterRef.current)
+      .then((visitsRes) => {
+        if (visitsRes) setVisitsData(visitsRes)
+      })
+      .catch(() => null)
+
     try {
-      const [dashData, weeklyRes, visitsRes] = await Promise.all([
-        api.getFacultyPortalDashboard(),
-        api.getFacultyWeeklyActivities().catch(() => null),
-        api.getFacultyVisits().catch(() => null),
-      ])
+      const dashData = await api.getFacultyPortalDashboard()
       setDashboard(dashData)
       const resolvedTeams = dashData?.allocated_teams || []
       setMyTeams(resolvedTeams)
       if (!visitTeamId && resolvedTeams.length > 0) {
         setVisitTeamId(String(resolvedTeams[0].team_id))
       }
-      setWeeklyData(weeklyRes)
-      setVisitsData(visitsRes)
     } catch (err) {
       if (!silent) setError(err.message || 'Unable to load faculty dashboard.')
     } finally {
@@ -324,19 +336,18 @@ export default function FacultyDashboardPage() {
     loadDashboard()
   }, [loadDashboard])
 
-  useEffect(() => {
-    if (user && location.pathname === '/faculty/assigned-teams') {
-      loadDashboard({ silent: true })
-    }
-  }, [user, location.pathname, loadDashboard])
-
   useAutoRefresh(() => loadDashboard({ silent: true }), {
     intervalMs: 10000,
     enabled: Boolean(user),
   })
 
+  const visitsFilterMountRef = useRef(false)
   useEffect(() => {
-    if (!user) return
+    if (!user) return undefined
+    if (!visitsFilterMountRef.current) {
+      visitsFilterMountRef.current = true
+      return undefined
+    }
     let active = true
     api.getFacultyVisits(academicYearFilter).then((res) => {
       if (active && res) setVisitsData(res)
@@ -896,7 +907,7 @@ export default function FacultyDashboardPage() {
               <button
                 key={item.key || 'ALL'}
                 type="button"
-                onClick={() => setAcademicYearFilter(item.key)}
+                onClick={() => startTransition(() => setAcademicYearFilter(item.key))}
                 className={`rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                   academicYearFilter === item.key
                     ? 'bg-[#010D47] text-white shadow-sm'
@@ -1071,7 +1082,7 @@ export default function FacultyDashboardPage() {
                 <button
                   key={tab.key}
                   type="button"
-                  onClick={() => setMeetingFilter(tab.key)}
+                  onClick={() => startTransition(() => setMeetingFilter(tab.key))}
                   className={`rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                     meetingFilter === tab.key
                       ? 'bg-[#010D47] text-white'
@@ -1281,7 +1292,7 @@ export default function FacultyDashboardPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setWeeklySubTab('manage')}
+                  onClick={() => startTransition(() => setWeeklySubTab('manage'))}
                   className={`rounded-xl px-3 py-2 text-xs font-bold cursor-pointer ${
                     weeklySubTab === 'manage' ? 'bg-[#010D47] text-white' : 'bg-slate-100 text-slate-700'
                   }`}
@@ -1290,7 +1301,7 @@ export default function FacultyDashboardPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setWeeklySubTab('reviews')}
+                  onClick={() => startTransition(() => setWeeklySubTab('reviews'))}
                   className={`rounded-xl px-3 py-2 text-xs font-bold cursor-pointer ${
                     weeklySubTab === 'reviews' ? 'bg-[#010D47] text-white' : 'bg-slate-100 text-slate-700'
                   }`}
@@ -1661,7 +1672,7 @@ export default function FacultyDashboardPage() {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setWeeklySubTab('reviews')}
+                          onClick={() => startTransition(() => setWeeklySubTab('reviews'))}
                           className="rounded-xl border border-slate-300 bg-white px-3 py-1 font-bold text-[#010D47] hover:bg-slate-100 cursor-pointer"
                         >
                           View Submissions

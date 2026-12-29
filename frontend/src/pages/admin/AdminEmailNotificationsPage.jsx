@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import {
-  Activity,
   CheckCircle2,
   Clock,
   Eye,
@@ -50,7 +49,7 @@ export default function AdminEmailNotificationsPage() {
   const [detailLog, setDetailLog] = useState(null)
   const [domainVerifiedOverride, setDomainVerifiedOverride] = useState(false)
 
-  // Resend Settings & Test Modal state
+  // Email Settings & Test Modal state
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [savingSettings, setSavingSettings] = useState(false)
   const [verifyingConfig, setVerifyingConfig] = useState(false)
@@ -61,13 +60,7 @@ export default function AdminEmailNotificationsPage() {
     sender_email: '',
     sender_name: 'Assignment Team Registration Portal',
     reply_to_email: '',
-    resend_api_key: '',
   })
-
-  // Webhook Events Modal state
-  const [webhooksOpen, setWebhooksOpen] = useState(false)
-  const [loadingWebhooks, setLoadingWebhooks] = useState(false)
-  const [webhookEvents, setWebhookEvents] = useState([])
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -117,7 +110,6 @@ export default function AdminEmailNotificationsPage() {
       sender_name:
         configStatus?.sender_name || 'Assignment Team Registration Portal',
       reply_to_email: configStatus?.reply_to_email || '',
-      resend_api_key: '',
     })
     setSettingsOpen(true)
   }
@@ -132,21 +124,19 @@ export default function AdminEmailNotificationsPage() {
         sender_name:
           form.sender_name.trim() || 'Assignment Team Registration Portal',
         reply_to_email: form.reply_to_email.trim() || null,
-        resend_api_key: form.resend_api_key.trim() || null,
       }
       const updated = await api.saveAdminEmailConfig(payload)
       setConfigStatus(updated)
       setDomainVerifiedOverride(false)
-      setForm((prev) => ({ ...prev, resend_api_key: '' }))
       setModalFeedback({
         ok: true,
-        message: 'Resend settings saved securely to PostgreSQL.',
+        message: 'Email settings saved securely to PostgreSQL.',
       })
       loadData()
     } catch (err) {
       setModalFeedback({
         ok: false,
-        message: err.message || 'Failed to save Resend settings.',
+        message: err.message || 'Failed to save email settings.',
       })
     } finally {
       setSavingSettings(false)
@@ -210,19 +200,6 @@ export default function AdminEmailNotificationsPage() {
     }
   }
 
-  const handleOpenWebhooks = async () => {
-    setWebhooksOpen(true)
-    setLoadingWebhooks(true)
-    try {
-      const events = await api.getAdminEmailWebhooks(50)
-      setWebhookEvents(Array.isArray(events) ? events : [])
-    } catch (err) {
-      setError(err.message || 'Failed to load webhook events.')
-    } finally {
-      setLoadingWebhooks(false)
-    }
-  }
-
   const handleResendRow = async (logId) => {
     setResendingId(logId)
     setError('')
@@ -234,16 +211,16 @@ export default function AdminEmailNotificationsPage() {
         updated.status === 'ACCEPTED' ||
         updated.status === 'DELIVERED'
       ) {
-        setNotice(`Email submitted to ${updated.recipient_email} via Resend.`)
+        setNotice(`Email submitted to ${updated.recipient_email} via Gmail REST API.`)
       } else {
         setError(
           updated.error_message ||
-            `Resend failed for ${updated.recipient_email}.`
+            `Delivery failed for ${updated.recipient_email}.`
         )
       }
       loadData()
     } catch (err) {
-      setError(err.message || 'Failed to resend email.')
+      setError(err.message || 'Failed to retry email.')
     } finally {
       setResendingId(null)
     }
@@ -281,7 +258,7 @@ export default function AdminEmailNotificationsPage() {
         )
       } else {
         setNotice(
-          `Processed ${res.teams_processed} team(s): ${res.sent_now} accepted by Resend, ${res.failed_now} failed (${res.skipped_already_sent} already sent skipped).`
+          `Processed ${res.teams_processed} team(s): ${res.sent_now} accepted by Gmail API, ${res.failed_now} failed (${res.skipped_already_sent} already sent skipped).`
         )
       }
       loadData()
@@ -317,7 +294,7 @@ export default function AdminEmailNotificationsPage() {
             className="btn-secondary py-2.5 px-4 text-xs sm:text-sm"
           >
             <Settings className="h-4 w-4 text-[#00FFFF]" />
-            Configure Resend
+            Email Settings &amp; Test
           </button>
           <button
             type="button"
@@ -327,14 +304,6 @@ export default function AdminEmailNotificationsPage() {
           >
             <ShieldCheck className="h-4 w-4 text-[#010D47]" />
             {verifyingConfig ? 'Verifying...' : 'Verify Configuration'}
-          </button>
-          <button
-            type="button"
-            onClick={handleOpenWebhooks}
-            className="btn-outline py-2.5 px-4 text-xs sm:text-sm"
-          >
-            <Activity className="h-4 w-4 text-[#010D47]" />
-            View Webhook Events
           </button>
           <button
             type="button"
@@ -456,17 +425,17 @@ export default function AdminEmailNotificationsPage() {
 
         <div className="portal-card p-4 space-y-1.5">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Webhook &amp; Last API Request
+            Transport &amp; Last API Request
           </span>
           <div className="flex items-center justify-between">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-extrabold ${
-                configStatus?.has_webhook_secret
+                configStatus?.resend_status === 'CONFIGURED'
                   ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-slate-100 text-slate-600'
+                  : 'bg-amber-100 text-amber-800'
               }`}
             >
-              {configStatus?.has_webhook_secret ? 'WEBHOOK ACTIVE' : 'NO WEBHOOK SECRET'}
+              {configStatus?.resend_status === 'CONFIGURED' ? 'OAUTH2 HTTPS READY' : 'OAUTH2 PENDING'}
             </span>
             <Clock className="h-4 w-4 text-emerald-600 shrink-0" />
           </div>
@@ -709,7 +678,7 @@ export default function AdminEmailNotificationsPage() {
         )}
       </div>
 
-      {/* C. Configure Resend Settings Modal */}
+      {/* C. Email Settings & Test Modal */}
       {settingsOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#010D47]/60 p-4"
@@ -721,7 +690,7 @@ export default function AdminEmailNotificationsPage() {
               <div className="flex items-center gap-2.5">
                 <Settings className="h-5 w-5 text-[#00FFFF]" />
                 <h2 className="text-base sm:text-lg font-bold">
-                  Configure Resend Settings
+                  Email Delivery Settings (Gmail REST API)
                 </h2>
               </div>
               <button
@@ -743,7 +712,7 @@ export default function AdminEmailNotificationsPage() {
                     type="email"
                     value={form.sender_email}
                     onChange={(e) => setForm({ ...form, sender_email: e.target.value })}
-                    placeholder="notifications@yourdomain.edu"
+                    placeholder="24091a0511@rgmcet.edu.in"
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-[#010D47]"
                   />
                 </div>
@@ -758,7 +727,7 @@ export default function AdminEmailNotificationsPage() {
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-[#010D47]"
                   />
                 </div>
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
                     Reply-To Email
                   </label>
@@ -766,21 +735,7 @@ export default function AdminEmailNotificationsPage() {
                     type="email"
                     value={form.reply_to_email}
                     onChange={(e) => setForm({ ...form, reply_to_email: e.target.value })}
-                    placeholder="support@yourdomain.edu"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-[#010D47]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                    Resend API Key{' '}
-                    {configStatus?.has_resend_api_key ? '(Configured — leave blank to keep)' : ''}
-                  </label>
-                  <input
-                    type="password"
-                    autoComplete="new-password"
-                    value={form.resend_api_key}
-                    onChange={(e) => setForm({ ...form, resend_api_key: e.target.value })}
-                    placeholder={configStatus?.has_resend_api_key ? 're_••••••••••••' : 're_...'}
+                    placeholder="24091a0511@rgmcet.edu.in"
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-[#010D47]"
                   />
                 </div>
@@ -788,7 +743,7 @@ export default function AdminEmailNotificationsPage() {
 
               <div className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3.5 space-y-2">
                 <label className="block text-xs font-bold uppercase text-slate-600">
-                  Send Test Email via Resend
+                  Send Test Email via Gmail API
                 </label>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
@@ -845,85 +800,7 @@ export default function AdminEmailNotificationsPage() {
         </div>
       )}
 
-      {/* D. Webhook Events Modal */}
-      {webhooksOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#010D47]/60 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-3xl bg-white shadow-2xl border border-[#00FFFF]/30">
-            <div className="flex items-center justify-between bg-[#010D47] px-6 py-4 text-white">
-              <div className="flex items-center gap-2.5">
-                <Activity className="h-5 w-5 text-[#00FFFF]" />
-                <h2 className="text-base sm:text-lg font-bold">
-                  Recent Resend Webhook Events
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setWebhooksOpen(false)}
-                className="rounded-lg p-1 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="p-6 space-y-4">
-              {loadingWebhooks ? (
-                <TableSkeleton rows={4} cols={5} />
-              ) : webhookEvents.length === 0 ? (
-                <p className="py-8 text-center text-sm text-slate-500">
-                  No Resend webhook events have been received yet.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-slate-200 bg-[#F5F7FC] text-[11px] font-bold uppercase text-slate-600">
-                      <tr>
-                        <th className="px-3 py-2">Event</th>
-                        <th className="px-3 py-2">Recipient</th>
-                        <th className="px-3 py-2">Resend ID</th>
-                        <th className="px-3 py-2">Status</th>
-                        <th className="px-3 py-2">Event Time</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {webhookEvents.map((ev) => (
-                        <tr key={ev.id}>
-                          <td className="px-3 py-2 font-mono font-bold text-[#010D47]">
-                            {ev.last_webhook_event_type}
-                          </td>
-                          <td className="px-3 py-2">{ev.recipient_email}</td>
-                          <td className="px-3 py-2 font-mono text-[11px] text-slate-500">
-                            {ev.provider_message_id || '—'}
-                          </td>
-                          <td className="px-3 py-2 font-bold">{ev.status}</td>
-                          <td className="px-3 py-2 text-slate-500">
-                            {ev.last_webhook_at
-                              ? new Date(ev.last_webhook_at).toLocaleString()
-                              : '—'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setWebhooksOpen(false)}
-                  className="btn-secondary py-2 px-4 text-xs"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* E. Individual Email Log Detail Modal */}
+      {/* D. Individual Email Log Detail Modal */}
       {detailLog && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#010D47]/60 p-4"
@@ -1000,7 +877,7 @@ export default function AdminEmailNotificationsPage() {
       <ConfirmDialog
         open={confirmSendAllOpen}
         title="Send Notifications to All Registered Students?"
-        message={`This will send individual emails via ${configStatus?.primary_provider === 'GMAIL_API' ? 'Gmail HTTPS API' : 'Resend HTTPS API'} to eligible registered students using their email addresses in PostgreSQL. Students who already received an email will be skipped automatically.`}
+        message="This will send individual emails via Gmail REST API to eligible registered students using their email addresses in PostgreSQL. Students who already received an email will be skipped automatically."
         confirmLabel="Confirm & Send Emails"
         cancelLabel="Cancel"
         loadingLabel="Sending..."

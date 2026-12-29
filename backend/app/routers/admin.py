@@ -120,7 +120,42 @@ from app.services.validation import (
 
 settings = get_settings()
 ADMIN_STATS_CACHE_KEY = "admin:stats:v2"
+MAX_IMPORT_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+ALLOWED_IMPORT_EXTENSIONS = (".xlsx", ".xlsm", ".csv")
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
+
+
+async def _read_bounded_upload(
+    file: UploadFile,
+    *,
+    max_bytes: int = MAX_IMPORT_UPLOAD_BYTES,
+    allowed_exts: tuple[str, ...] = ALLOWED_IMPORT_EXTENSIONS,
+) -> bytes:
+    filename = (file.filename or "").strip()
+    if not filename:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No file uploaded.",
+        )
+    if allowed_exts and not filename.lower().endswith(allowed_exts):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file format. Allowed: {', '.join(allowed_exts)}.",
+        )
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Uploaded file exceeds maximum allowed size ({max_bytes // (1024 * 1024)} MB).",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _serialize_admin_student(student: Student) -> AdminStudentListItem:
@@ -862,7 +897,7 @@ async def upload_students(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No file uploaded.",
         )
-    content = await file.read()
+    content = await _read_bounded_upload(file)
     file_hash = _compute_file_hash(content)
     try:
         res = import_students_from_file(
@@ -916,8 +951,8 @@ async def batch_import_students(
     admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
-    nominal_bytes = await nominal_file.read()
-    dob_bytes = await dob_file.read()
+    nominal_bytes = await _read_bounded_upload(nominal_file)
+    dob_bytes = await _read_bounded_upload(dob_file)
     try:
         res = process_batch_student_import(
             db,
@@ -950,12 +985,7 @@ async def import_complete_teams(
     admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
-    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xlsm", ".csv")):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please upload a valid .xlsx, .xlsm, or .csv file.",
-        )
-    content = await file.read()
+    content = await _read_bounded_upload(file)
     try:
         return process_complete_team_import(
             db,

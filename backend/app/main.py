@@ -1,5 +1,4 @@
 from contextlib import asynccontextmanager
-import json
 import logging
 import os
 from pathlib import Path
@@ -32,6 +31,7 @@ from app.database import (
     ensure_faculty_evaluation_schema,
     ensure_faculty_visits_schema,
     ensure_faculty_workflow_v2_schema,
+    ensure_performance_indexes,
     ensure_project_title_schema,
     ensure_student_batch_schema,
     ensure_team_approval_schema,
@@ -46,10 +46,7 @@ from app.schemas import PortalAvailabilityResponse
 from app.seed import ensure_seed_data
 from app.services.email_service import (
     get_effective_email_config,
-    process_pending_email_queue,
-    process_resend_webhook_event,
     recover_stale_email_jobs,
-    verify_resend_webhook_signature,
 )
 from app.services.server_management_service import get_portal_availability
 
@@ -101,6 +98,7 @@ async def lifespan(_app: FastAPI):
             ensure_weekly_activities_schema(engine)
             ensure_faculty_visits_schema(engine)
             ensure_faculty_workflow_v2_schema(engine)
+        ensure_performance_indexes(engine)
         try:
             recovered_jobs = recover_stale_email_jobs()
             if recovered_jobs:
@@ -209,6 +207,16 @@ async def request_context_middleware(request: Request, call_next):
             response.headers.setdefault(h_name, h_val)
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.1f}"
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=(self)"
+    )
+    if settings.is_production:
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
     if response.status_code >= 500:
         logger.warning(
             "HTTP %s [%s] %s %s (%.1fms)",
@@ -320,42 +328,6 @@ def _build_health_response():
 @app.get("/health")
 def root_health_check():
     return _build_health_response()
-
-
-@app.post("/api/webhooks/resend")
-async def resend_delivery_webhook(
-    request: Request,
-    db: Session = Depends(get_db),
-):
-    raw_body = await request.body()
-    ok, err_reason = verify_resend_webhook_signature(raw_body, dict(request.headers))
-    if not ok:
-        if err_reason == "Webhook signing secret is not configured.":
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=err_reason,
-            )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=err_reason or "Invalid webhook signature.",
-        )
-
-    try:
-        payload = json.loads(raw_body.decode("utf-8"))
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid JSON webhook payload.",
-        ) from exc
-
-    if not isinstance(payload, dict):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Webhook payload must be a JSON object.",
-        )
-
-    svix_id = (request.headers.get("svix-id") or "").strip() or None
-    return process_resend_webhook_event(db, payload, svix_id=svix_id)
 
 
 @app.get("/api/health")

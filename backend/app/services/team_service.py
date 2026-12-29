@@ -437,13 +437,6 @@ def submit_team(
                     validate_cgpa_value(member.cgpa) if member.cgpa is not None else None
                 )
 
-        db_genders = {students_by_reg[r].gender for r in reg_numbers}
-        if "Male" not in db_genders or "Female" not in db_genders:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Every team must include at least one Male and at least one Female member.",
-            )
-
         student_ids = [students_by_reg[r].id for r in reg_numbers]
         existing_memberships = (
             db.execute(

@@ -49,6 +49,7 @@ function sendFile(res, filePath, method = 'GET', statusCode = 200, acceptEncodin
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'SAMEORIGIN',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)',
     'Cache-Control': isHtml
       ? 'no-cache, no-store, must-revalidate'
       : isHashedAsset
