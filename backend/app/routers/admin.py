@@ -3,6 +3,7 @@ from datetime import date
 from math import ceil
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -1762,6 +1763,29 @@ def admin_verify_resend(
     return ResendVerifyResponse(**verify_resend_configuration(db))
 
 
+def _classify_email_provider_error(msg: str) -> tuple[int, str]:
+    """Map upstream Gmail/email provider errors to non-portal HTTP status & structured error_code."""
+    lower = (msg or "").lower()
+    if (
+        "incomplete" in lower
+        or "not configured" in lower
+        or "enter a valid" in lower
+        or "invalid recipient" in lower
+    ):
+        return status.HTTP_400_BAD_REQUEST, "EMAIL_PROVIDER_UNCONFIGURED"
+    if "invalid_grant" in lower or "expired or revoked" in lower:
+        return status.HTTP_502_BAD_GATEWAY, "GMAIL_REFRESH_TOKEN_EXPIRED"
+    if "unauthorized_client" in lower or "token refresh failed" in lower or "http 401" in lower:
+        return status.HTTP_502_BAD_GATEWAY, "GMAIL_AUTH_FAILED"
+    if "quota" in lower or "http 429" in lower:
+        return status.HTTP_429_TOO_MANY_REQUESTS, "GMAIL_QUOTA_EXCEEDED"
+    if "http 403" in lower or "permission" in lower:
+        return status.HTTP_502_BAD_GATEWAY, "GMAIL_PERMISSION_DENIED"
+    if "timed out" in lower or "timeout" in lower:
+        return status.HTTP_504_GATEWAY_TIMEOUT, "EMAIL_PROVIDER_TIMEOUT"
+    return status.HTTP_502_BAD_GATEWAY, "EMAIL_SEND_FAILED"
+
+
 @router.post(
     "/emails/test",
     response_model=ResendTestResponse,
@@ -1778,21 +1802,11 @@ def admin_test_resend_email(
     result = send_resend_test_email(db, recipient_email=recipient)
     if not result.get("ok"):
         msg = result.get("message") or "Test email delivery failed."
-        lower = msg.lower()
-        if "http 401" in lower or "invalid api key" in lower:
-            code = status.HTTP_401_UNAUTHORIZED
-        elif "http 403" in lower or "domain not verified" in lower:
-            code = status.HTTP_403_FORBIDDEN
-        elif (
-            "not configured" in lower
-            or "valid" in lower
-            or "placeholder" in lower
-            or "gmail.com" in lower
-        ):
-            code = status.HTTP_400_BAD_REQUEST
-        else:
-            code = status.HTTP_502_BAD_GATEWAY
-        raise HTTPException(status_code=code, detail=msg)
+        code, error_code = _classify_email_provider_error(msg)
+        return JSONResponse(
+            status_code=code,
+            content={"detail": msg, "error_code": error_code},
+        )
     return ResendTestResponse(**result)
 
 

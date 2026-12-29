@@ -197,9 +197,6 @@ async function request(path, options = {}) {
     }
 
     if (!res.ok) {
-      if (res.status === 401) {
-        handleUnauthorizedResponse(path)
-      }
       let message = ''
       let data = null
       try {
@@ -220,6 +217,23 @@ async function request(path, options = {}) {
         }
       } catch {
         // non-JSON response body
+      }
+
+      const emailProviderErrorCodes = new Set([
+        'EMAIL_PROVIDER_UNCONFIGURED',
+        'GMAIL_AUTH_FAILED',
+        'GMAIL_REFRESH_TOKEN_EXPIRED',
+        'GMAIL_PERMISSION_DENIED',
+        'GMAIL_QUOTA_EXCEEDED',
+        'EMAIL_PROVIDER_TIMEOUT',
+        'EMAIL_SEND_FAILED',
+      ])
+      const isEmailProviderError =
+        typeof data?.error_code === 'string' &&
+        emailProviderErrorCodes.has(data.error_code)
+
+      if (res.status === 401 && !isEmailProviderError) {
+        handleUnauthorizedResponse(path)
       }
 
       if (res.status === 429) {

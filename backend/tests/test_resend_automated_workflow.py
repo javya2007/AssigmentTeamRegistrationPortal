@@ -353,3 +353,24 @@ def test_gmail_api_oauth_refresh_and_send(db_session, monkeypatch):
     assert test_res["provider_message_id"] == "18f0abc123gmail"
 
 
+def test_gmail_oauth_errors_never_return_portal_401():
+    from app.routers.admin import _classify_email_provider_error
+
+    assert _classify_email_provider_error(
+        "Google OAuth token refresh failed (HTTP 401 unauthorized_client): Unauthorized"
+    ) == (502, "GMAIL_AUTH_FAILED")
+    assert _classify_email_provider_error(
+        "Google OAuth refresh token expired or revoked (invalid_grant)."
+    ) == (502, "GMAIL_REFRESH_TOKEN_EXPIRED")
+    assert _classify_email_provider_error(
+        "Gmail API OAuth configuration incomplete: set GOOGLE_CLIENT_ID."
+    ) == (400, "EMAIL_PROVIDER_UNCONFIGURED")
+    assert _classify_email_provider_error(
+        "Gmail API sending quota exceeded."
+    ) == (429, "GMAIL_QUOTA_EXCEEDED")
+    assert _classify_email_provider_error(
+        "Gmail API request timed out."
+    ) == (504, "EMAIL_PROVIDER_TIMEOUT")
+
+
+
