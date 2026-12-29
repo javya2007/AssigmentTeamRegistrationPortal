@@ -157,3 +157,52 @@ def test_complete_6_event_notification_lifecycle_with_mocked_sender():
         for row in db.query(EmailLog).all():
             assert row.payload_json is not None
             assert row.idempotency_key is not None
+
+
+def test_student_my_team_visits_reviews_and_activities_return_200():
+    from fastapi.testclient import TestClient
+    from app.database import get_db
+    from app.dependencies import get_current_student
+    from app.main import app
+
+    Session = _setup_db()
+    with Session() as db:
+        s_with_team = Student(registration_number="24091A0510", name="With Team", date_of_birth=date(2006, 5, 1), password_hash="x", gender="Male", section="A1", year="III Year")
+        s_with_team_2 = Student(registration_number="24091A0511", name="Member Two", date_of_birth=date(2006, 5, 2), password_hash="x", gender="Female", section="A1", year="III Year")
+        s_no_team = Student(registration_number="24091A0512", name="No Team", date_of_birth=date(2006, 5, 3), password_hash="x", gender="Male", section="A1", year="III Year")
+        db.add_all([s_with_team, s_with_team_2, s_no_team])
+        db.flush()
+
+        t = Team(team_number="24CSE099", group_name="Group A", team_size=2, leader_student_id=s_with_team.id, approval_status="NOT_SELECTED", is_locked=True)
+        db.add(t)
+        db.flush()
+        db.add_all([
+            TeamMember(team_id=t.id, student_id=s_with_team.id, is_leader=True, member_order=1, student_name=s_with_team.name, registration_number=s_with_team.registration_number, gender="Male", section="A1", mobile_number="9811111111", email="st1@rgmcet.edu.in", group_name="Group A", github_url="https://github.com/st1", linkedin_url="https://linkedin.com/in/st1"),
+            TeamMember(team_id=t.id, student_id=s_with_team_2.id, is_leader=False, member_order=2, student_name=s_with_team_2.name, registration_number=s_with_team_2.registration_number, gender="Female", section="A1", mobile_number="9811111112", email="st2@rgmcet.edu.in", group_name="Group A", github_url="https://github.com/st2", linkedin_url="https://linkedin.com/in/st2"),
+        ])
+        db.commit()
+
+        def _override_db():
+            yield db
+
+        app.dependency_overrides[get_db] = _override_db
+        try:
+            client = TestClient(app)
+
+            # 1. Student WITH team
+            app.dependency_overrides[get_current_student] = lambda: s_with_team
+            assert client.get("/api/student/my-team").status_code == 200
+            assert client.get("/api/student/my-team/weekly-activities").status_code == 200
+            assert client.get("/api/student/my-team/visits").status_code == 200
+            assert client.get("/api/student/my-team/reviews").status_code == 200
+
+            # 2. Student WITHOUT team
+            app.dependency_overrides[get_current_student] = lambda: s_no_team
+            r_team = client.get("/api/student/my-team")
+            assert r_team.status_code == 200 and r_team.json()["registered"] is False
+            assert client.get("/api/student/my-team/weekly-activities").status_code == 200
+            assert client.get("/api/student/my-team/visits").status_code == 200
+            assert client.get("/api/student/my-team/reviews").status_code == 200
+        finally:
+            app.dependency_overrides.pop(get_db, None)
+            app.dependency_overrides.pop(get_current_student, None)

@@ -169,8 +169,5 @@ def create_faculty_project_review(
 def list_student_team_reviews(db: Session, student: Student) -> TeamReviewsSummaryResponse:
     team = get_student_team(db, student.id, student.registration_number)
     if team is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No registered team found for your account.",
-        )
+        return TeamReviewsSummaryResponse()
     return _build_team_reviews_summary(db, team.id)

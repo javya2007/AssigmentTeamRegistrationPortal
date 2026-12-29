@@ -380,12 +380,9 @@ def list_student_weekly_activities(
 ) -> list[WeeklyActivityItem]:
     from app.services.team_service import get_student_team
 
-    team = get_student_team(db, student.id)
+    team = get_student_team(db, student.id, student.registration_number)
     if team is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="You are not currently registered in a team.",
-        )
+        return []
 
     rows = (
         _load_activity_query(db)
@@ -426,7 +423,7 @@ def update_student_weekly_progress(
 ) -> WeeklyActivityItem:
     from app.services.team_service import get_student_team
 
-    team = get_student_team(db, student.id)
+    team = get_student_team(db, student.id, student.registration_number)
     if team is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -486,7 +483,7 @@ async def submit_student_weekly_activity_multipart(
 ) -> WeeklyActivityItem:
     from app.services.team_service import get_student_team
 
-    team = get_student_team(db, student.id)
+    team = get_student_team(db, student.id, student.registration_number)
     if team is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

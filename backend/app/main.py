@@ -86,8 +86,8 @@ async def lifespan(_app: FastAPI):
         logger.warning("Database schema incomplete: %s", db_status["message"])
     else:
         logger.info(db_status["message"])
+        ensure_email_schema(engine)
         if os.getenv("ALEMBIC_MIGRATED_ON_START") != "1":
-            ensure_email_schema(engine)
             ensure_faculty_auth_schema(engine)
             ensure_student_batch_schema(engine)
             ensure_faculty_evaluation_schema(engine)
