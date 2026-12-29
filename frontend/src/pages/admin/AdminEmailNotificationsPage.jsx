@@ -408,7 +408,8 @@ export default function AdminEmailNotificationsPage() {
               {' '}({Math.min(100, Math.round(((overview.sent_count || 0) / Math.max(1, overview.valid_email_addresses || overview.eligible_students_count || 1)) * 100))}%)
             </span>
             <span className="text-slate-600">
-              Teams Covered: <strong>{overview.teams_notified_count ?? 0} / {overview.total_teams ?? 0}</strong> •
+              Teams Fully Notified: <strong className="text-emerald-700">{overview.fully_notified_teams ?? 0} / {overview.total_teams ?? 0}</strong> •
+              Partially Notified: <strong className="text-amber-700">{overview.partially_notified_teams ?? 0}</strong> •
               Remaining: <strong className="text-[#010D47]">{overview.remaining_count ?? 0}</strong> •
               Queued: <strong>{overview.pending_count ?? 0}</strong> •
               Sending: <strong>{overview.sending_count ?? 0}</strong> •

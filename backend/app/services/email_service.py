@@ -1466,6 +1466,21 @@ def preview_bulk_student_emails(db: Session) -> dict:
     already_sent_count = sum(1 for addr in valid_by_email if addr in sent_emails)
     eligible_recipients = len(valid_by_email) - already_sent_count
 
+    team_member_emails: dict[int, list[str]] = {}
+    for m in members:
+        addr = _resolve_member_email(m)
+        if addr and VALID_EMAIL_RE.match(addr):
+            team_member_emails.setdefault(m.team_id, []).append(addr)
+
+    fully_notified_teams = 0
+    partially_notified_teams = 0
+    for addrs in team_member_emails.values():
+        sent_in_team = sum(1 for a in addrs if a in sent_emails)
+        if sent_in_team >= len(addrs) and len(addrs) > 0:
+            fully_notified_teams += 1
+        elif sent_in_team > 0:
+            partially_notified_teams += 1
+
     return {
         "total_registered_students": total_registered_students,
         "valid_email_addresses": len(valid_by_email),
@@ -1473,6 +1488,8 @@ def preview_bulk_student_emails(db: Session) -> dict:
         "missing_addresses": missing_addresses,
         "already_sent_count": already_sent_count,
         "eligible_recipients": eligible_recipients,
+        "fully_notified_teams": fully_notified_teams,
+        "partially_notified_teams": partially_notified_teams,
     }
 
 
@@ -1611,6 +1628,21 @@ def preview_bulk_student_emails(db: Session) -> dict:
     already_sent_count = sum(1 for addr in valid_by_email if addr in sent_emails)
     eligible_recipients = len(valid_by_email) - already_sent_count
 
+    team_member_emails: dict[int, list[str]] = {}
+    for m in members:
+        addr = _resolve_member_email(m)
+        if addr and VALID_EMAIL_RE.match(addr):
+            team_member_emails.setdefault(m.team_id, []).append(addr)
+
+    fully_notified_teams = 0
+    partially_notified_teams = 0
+    for addrs in team_member_emails.values():
+        sent_in_team = sum(1 for a in addrs if a in sent_emails)
+        if sent_in_team >= len(addrs) and len(addrs) > 0:
+            fully_notified_teams += 1
+        elif sent_in_team > 0:
+            partially_notified_teams += 1
+
     return {
         "total_registered_students": total_registered_students,
         "valid_email_addresses": len(valid_by_email),
@@ -1618,6 +1650,8 @@ def preview_bulk_student_emails(db: Session) -> dict:
         "missing_addresses": missing_addresses,
         "already_sent_count": already_sent_count,
         "eligible_recipients": eligible_recipients,
+        "fully_notified_teams": fully_notified_teams,
+        "partially_notified_teams": partially_notified_teams,
     }
 
 

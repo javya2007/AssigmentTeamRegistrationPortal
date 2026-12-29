@@ -524,6 +524,8 @@ class AdminEmailOverviewResponse(BaseModel):
     remaining_count: int = 0
     total_teams: int = 0
     teams_notified_count: int = 0
+    fully_notified_teams: int = 0
+    partially_notified_teams: int = 0
     paused_due_to_quota: bool = False
     quota_pause_reason: str | None = None
     total: int = 0

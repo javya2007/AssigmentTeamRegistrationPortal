@@ -1494,6 +1494,8 @@ def list_email_logs(
         remaining_count=bulk_stats["eligible_recipients"],
         total_teams=total_teams_count,
         teams_notified_count=teams_notified_count,
+        fully_notified_teams=bulk_stats["fully_notified_teams"],
+        partially_notified_teams=bulk_stats["partially_notified_teams"],
         paused_due_to_quota=queue_state["paused_due_to_quota"],
         quota_pause_reason=queue_state["quota_pause_reason"],
         total=total,
