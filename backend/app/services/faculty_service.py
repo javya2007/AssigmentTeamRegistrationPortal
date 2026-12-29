@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.cache import cache_delete, cache_get_or_set_json
 from app.config import get_settings
+
+settings = get_settings()
 from app.models import (
     Admin,
     AllocationHistory,
