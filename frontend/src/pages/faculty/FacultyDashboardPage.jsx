@@ -1971,11 +1971,6 @@ export default function FacultyDashboardPage() {
             My Assigned Teams ({filteredTeams.length} of {yearFilteredTeams.length})
           </h2>
           <div className="flex flex-wrap items-center gap-3">
-            {profile && (
-              <span className="text-xs font-semibold text-slate-500">
-                Capacity: {profile.allocated_teams} / {profile.max_teams} teams
-              </span>
-            )}
             {teams.length > 0 && (
               <button
                 type="button"

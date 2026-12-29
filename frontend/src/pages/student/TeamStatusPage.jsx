@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useAutoRefresh } from '../../hooks/useAutoRefresh'
-import { ArrowRight, BookOpen, Crown, ExternalLink, Lock, Pencil, ShieldCheck, UserPlus } from 'lucide-react'
+import { ArrowRight, BookOpen, Crown, ExternalLink, GraduationCap, Lock, Pencil, UserPlus } from 'lucide-react'
 import { api } from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
 import { formatCgpaDisplay } from '../../services/validation'
@@ -667,21 +667,6 @@ export default function TeamStatusPage() {
             )}
           </div>
 
-          {team.terms_acceptance && (
-            <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs sm:text-sm text-emerald-900">
-              <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold">
-                  Terms Accepted on{' '}
-                  {new Date(team.terms_acceptance.accepted_at).toLocaleString()}
-                </p>
-                <p className="mt-1 text-emerald-800">
-                  {team.terms_acceptance.confirmation_text}
-                </p>
-              </div>
-            </div>
-          )}
-
           {team.updated_at && (
             <p className="text-xs text-slate-500">
               Last contact update: {new Date(team.updated_at).toLocaleString()}
@@ -731,7 +716,11 @@ export default function TeamStatusPage() {
                     <p className="text-slate-600">
                       Your previous faculty allocation has been cleared by the administrator. Please select an available faculty guide again to continue your project.
                     </p>
-                    <Link to="/faculty-guide" className="btn-primary inline-flex py-1.5 px-4 text-xs">
+                    <Link
+                      to="/faculty-guide"
+                      className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-[#FF6600] px-6 py-4 text-base sm:text-lg font-bold text-white shadow-md transition duration-150 hover:bg-[#e55a00] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#FF6600]/40"
+                    >
+                      <GraduationCap className="h-5 w-5 sm:h-6 sm:w-6 shrink-0" />
                       Select Faculty Guide
                     </Link>
                   </div>

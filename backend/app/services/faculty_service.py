@@ -1684,7 +1684,7 @@ def list_team_allocations_overview(
             (
                 m
                 for m in members_sorted
-                if (team.leader_student_id is not None and m.student_id == team.leader_student_id)
+                if (t.leader_student_id is not None and m.student_id == t.leader_student_id)
                 or m.is_leader
             ),
             members_sorted[0],
