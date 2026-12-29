@@ -568,11 +568,11 @@ def _serialize_faculty_summary(
         remaining_slots=remaining_slots,
         ii_year_capacity=fac.ii_year_capacity,
         iii_year_capacity=fac.iii_year_capacity,
-        is_eligible_for_selection=bool(getattr(fac, "is_eligible_for_selection", True)),
-        is_available=bool(getattr(fac, "is_eligible_for_selection", True)) and fac.status == "Active",
+        is_eligible_for_selection=bool(getattr(fac, "is_eligible_for_selection", True)) and getattr(fac, "final_accepted_at", None) is None,
+        is_available=bool(getattr(fac, "is_eligible_for_selection", True)) and getattr(fac, "final_accepted_at", None) is None and fac.status == "Active",
         availability_status=(
             "AVAILABLE"
-            if (bool(getattr(fac, "is_eligible_for_selection", True)) and fac.status == "Active")
+            if (bool(getattr(fac, "is_eligible_for_selection", True)) and getattr(fac, "final_accepted_at", None) is None and fac.status == "Active")
             else "BLOCKED"
         ),
         assisting_faculty_note=getattr(fac, "assisting_faculty_note", None),
@@ -1903,6 +1903,7 @@ def _build_year_faculty_options(
         .filter(
             Faculty.status == "Active",
             Faculty.is_eligible_for_selection.is_(True),
+            Faculty.final_accepted_at.is_(None),
         )
         .order_by(Faculty.original_serial_number.asc(), Faculty.id.asc())
         .all()
@@ -2103,11 +2104,11 @@ def select_student_faculty_guide(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Selected faculty member was not found.",
         )
-    if fac.status != "Active" or not fac.is_eligible_for_selection:
+    if fac.status != "Active" or not fac.is_eligible_for_selection or fac.final_accepted_at is not None:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Selected faculty member is not eligible for student selection.",
+            detail="Selected faculty member is currently blocked / not available for student selection.",
         )
 
     year_cap = fac.ii_year_capacity if academic_year == "II Year" else fac.iii_year_capacity

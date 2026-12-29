@@ -87,11 +87,11 @@ async def lifespan(_app: FastAPI):
     else:
         logger.info(db_status["message"])
         ensure_email_schema(engine)
+        ensure_faculty_capacity_schema(engine)
         if os.getenv("ALEMBIC_MIGRATED_ON_START") != "1":
             ensure_faculty_auth_schema(engine)
             ensure_student_batch_schema(engine)
             ensure_faculty_evaluation_schema(engine)
-            ensure_faculty_capacity_schema(engine)
             ensure_team_approval_schema(engine)
             ensure_team_contact_audit_schema(engine)
             ensure_project_title_schema(engine)

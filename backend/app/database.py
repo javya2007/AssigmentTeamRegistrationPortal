@@ -241,6 +241,15 @@ def ensure_faculty_capacity_schema(target_engine=None) -> None:
                 for col_name, ddl in col_ddls.items():
                     if col_name not in existing_cols:
                         conn.execute(text(f"ALTER TABLE faculties ADD COLUMN {col_name} {ddl}"))
+                if "final_accepted_at" in existing_cols and "is_eligible_for_selection" in existing_cols:
+                    conn.execute(
+                        text(
+                            "UPDATE faculties "
+                            "SET is_eligible_for_selection = FALSE "
+                            "WHERE final_accepted_at IS NOT NULL "
+                            "AND is_eligible_for_selection = TRUE"
+                        )
+                    )
     except Exception:
         logging.getLogger(__name__).exception("ensure_faculty_capacity_schema check failed")
 

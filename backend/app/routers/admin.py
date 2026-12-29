@@ -616,7 +616,11 @@ def get_admin_faculty_monitoring_analytics(
 
     fac_map: dict[int, dict] = {}
     for t, fac in allocated_rows:
-        is_avail = bool(getattr(fac, "is_eligible_for_selection", True)) and fac.status == "Active"
+        is_avail = (
+            bool(getattr(fac, "is_eligible_for_selection", True))
+            and getattr(fac, "final_accepted_at", None) is None
+            and fac.status == "Active"
+        )
         bucket = fac_map.setdefault(
             fac.id,
             {
