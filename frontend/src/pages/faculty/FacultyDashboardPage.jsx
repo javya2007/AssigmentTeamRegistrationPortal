@@ -501,7 +501,12 @@ export default function FacultyDashboardPage() {
       const res = await api.finalAcceptFacultyTeams(finalAcceptTargetYear)
       mutationSeqRef.current += 1
       setFinalAcceptTargetYear(null)
-      setNotice(res.message || 'Final acceptance completed successfully.')
+      const baseMsg = res.message || 'Final acceptance completed successfully.'
+      const emailInfo =
+        typeof res.emails_queued === 'number'
+          ? ` Emails queued: ${res.emails_queued} (${res.eligible_student_recipients ?? 0} student(s), ${res.faculty_recipients ?? 0} faculty).`
+          : ''
+      setNotice(`${baseMsg}${emailInfo}`)
       void loadDashboard({ silent: true })
     } catch (err) {
       mutationSeqRef.current += 1

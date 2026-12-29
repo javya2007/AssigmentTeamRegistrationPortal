@@ -224,3 +224,67 @@ def test_student_my_team_visits_reviews_and_activities_return_200():
         finally:
             app.dependency_overrides.pop(get_db, None)
             app.dependency_overrides.pop(get_current_student, None)
+
+
+def test_recover_missing_final_acceptance_and_event_queue_filter(monkeypatch):
+    from datetime import datetime, timezone
+    from app.models import Faculty, FacultyTeamAllocation
+    from app.services import email_service
+    from app.services.email_service import (
+        AUTO_EVENT_NOTIFICATION_TYPES,
+        preview_missing_final_acceptance_emails,
+        process_pending_email_queue,
+        recover_missing_final_acceptance_emails,
+    )
+
+    Session = _setup_db()
+    with Session() as db:
+        s1 = Student(registration_number="24091A0601", name="Alpha Student", date_of_birth=date(2006, 1, 1), password_hash="x", gender="Male", section="A1", year="III Year", email="alpha@rgmcet.edu.in")
+        s2 = Student(registration_number="24091A0602", name="Beta Student", date_of_birth=date(2006, 1, 2), password_hash="x", gender="Female", section="A1", year="III Year", email="beta@rgmcet.edu.in")
+        fac = Faculty(faculty_code="FAC777", original_serial_number=77, name="Dr. Recovery Test", designation="Professor", department="CSE", status="Active", max_teams=5, iii_year_capacity=2, ii_year_capacity=0, is_eligible_for_selection=False, final_accepted_at=datetime.now(timezone.utc))
+        db.add_all([s1, s2, fac])
+        db.flush()
+
+        from app.models import FacultyAccount
+        db.add(FacultyAccount(faculty_id=fac.id, faculty_name=fac.name, username="fac777@rgmcet.edu.in", password_hash="x", is_active=True))
+
+        t = Team(team_number="24CSE777", group_name="Group A", team_size=2, leader_student_id=s1.id, approval_status="APPROVED", is_final_accepted=True, final_accepted_at=datetime.now(timezone.utc), final_accepted_by=fac.id, is_locked=True)
+        db.add(t)
+        db.flush()
+        db.add_all([
+            TeamMember(team_id=t.id, student_id=s1.id, is_leader=True, member_order=1, student_name=s1.name, registration_number=s1.registration_number, gender="Male", section="A1", mobile_number="9811112221", email=s1.email, group_name="Group A", github_url="https://github.com/a1", linkedin_url="https://linkedin.com/in/a1"),
+            TeamMember(team_id=t.id, student_id=s2.id, is_leader=False, member_order=2, student_name=s2.name, registration_number=s2.registration_number, gender="Female", section="A1", mobile_number="9811112222", email=s2.email, group_name="Group A", github_url="https://github.com/b2", linkedin_url="https://linkedin.com/in/b2"),
+            FacultyTeamAllocation(team_id=t.id, faculty_id=fac.id, allocated_by="admin"),
+            # Existing bulk TEAM_REGISTRATION pending row that must NOT be auto-sent by event queue
+            EmailLog(team_id=t.id, notification_type="TEAM_REGISTRATION", recipient_role="STUDENT", recipient_name=s1.name, recipient_email=s1.email, subject="Reg", payload_json='{"subject":"Reg","text":"Reg"}', idempotency_key=f"reg:{t.id}:1", status="PENDING"),
+        ])
+        db.commit()
+
+        preview = preview_missing_final_acceptance_emails(db)
+        assert preview["final_accepted_teams_count"] == 1
+        assert preview["missing_student_emails_count"] == 2
+        assert preview["missing_faculty_emails_count"] == 1
+        assert preview["already_sent_count"] == 0
+
+        monkeypatch.setattr(email_service, "_trigger_background_email_queue", lambda **kwargs: True)
+        res = recover_missing_final_acceptance_emails(db)
+        assert res["queued_student_emails"] == 2
+        assert res["queued_faculty_emails"] == 1
+
+        # Second run is idempotent: 0 new student/faculty jobs
+        res2 = recover_missing_final_acceptance_emails(db)
+        assert res2["queued_student_emails"] == 0
+        assert res2["queued_faculty_emails"] == 0
+
+        # Event queue processor sends ONLY event notifications, leaving TEAM_REGISTRATION untouched
+        monkeypatch.setattr(email_service, "SessionLocal", Session)
+        sent = []
+        q_res = process_pending_email_queue(
+            batch_size=25,
+            send_fn=lambda msg: sent.append((msg["To"], msg["Subject"])),
+            notification_types=AUTO_EVENT_NOTIFICATION_TYPES,
+        )
+        assert q_res["sent"] == 3
+        assert len(sent) == 3
+        reg_row = db.query(EmailLog).filter(EmailLog.notification_type == "TEAM_REGISTRATION").first()
+        assert reg_row.status == "PENDING"

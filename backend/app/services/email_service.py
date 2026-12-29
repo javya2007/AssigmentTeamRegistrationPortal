@@ -37,6 +37,18 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 EMAIL_SUBJECT = "Assignment Team Members"
+AUTO_EVENT_NOTIFICATION_TYPES = (
+    "FACULTY_REQUEST_RECEIVED",
+    "STUDENT_REQUEST_PENDING",
+    "FACULTY_GUIDE_CHANGED",
+    "REQUEST_WITHDRAWN",
+    "FINAL_STUDENT_ACCEPTANCE",
+    "FINAL_FACULTY_ALLOCATION",
+    "FINAL_REJECTION",
+    "TEAM_APPROVAL",
+    "TITLE_REVIEW",
+    "TEAM_INVITATION",
+)
 _EMAIL_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="email-worker")
 RESEND_API_ENDPOINT = "https://api.resend.com/emails"
 GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -45,6 +57,7 @@ _gmail_token_lock = threading.Lock()
 _gmail_token_cache: dict = {"access_token": None, "expires_at": 0.0, "client_id": None}
 _bulk_queue_lock = threading.Lock()
 _bulk_queue_running = False
+_bulk_queue_all_types = False
 _quota_pause_state: dict = {"paused": False, "reason": None, "paused_at": None}
 
 
@@ -1330,21 +1343,32 @@ def send_team_confirmation_emails(
     }
 
 
-def _trigger_background_email_queue() -> bool:
+def _trigger_background_email_queue(
+    notification_types: tuple[str, ...] | list[str] | None = None,
+) -> bool:
     """Start a single background worker to drain all due PENDING EmailLog jobs without blocking HTTP."""
-    global _bulk_queue_running
+    global _bulk_queue_running, _bulk_queue_all_types
     with _bulk_queue_lock:
+        if notification_types is None:
+            _bulk_queue_all_types = True
         if _bulk_queue_running:
             return False
         _bulk_queue_running = True
+        if notification_types is None:
+            _bulk_queue_all_types = True
 
     def _drain() -> None:
-        global _bulk_queue_running
+        global _bulk_queue_running, _bulk_queue_all_types
         try:
             while True:
                 if _quota_pause_state.get("paused"):
                     break
-                res = process_pending_email_queue(batch_size=40)
+                with _bulk_queue_lock:
+                    active_types = None if _bulk_queue_all_types else notification_types
+                res = process_pending_email_queue(
+                    batch_size=40,
+                    notification_types=active_types,
+                )
                 if res.get("processed", 0) == 0:
                     break
                 time.sleep(0.2)
@@ -1353,6 +1377,7 @@ def _trigger_background_email_queue() -> bool:
         finally:
             with _bulk_queue_lock:
                 _bulk_queue_running = False
+                _bulk_queue_all_types = False
 
     _EMAIL_EXECUTOR.submit(_drain)
     return True
@@ -2203,6 +2228,7 @@ def enqueue_team_approval_emails(
 def process_pending_email_queue(
     batch_size: int = 25,
     send_fn: Callable[[EmailMessage], None] | None = None,
+    notification_types: tuple[str, ...] | list[str] | None = None,
 ) -> dict:
     """Process due PENDING email jobs from PostgreSQL with controlled concurrency and exponential backoff."""
     db = SessionLocal()
@@ -2215,14 +2241,15 @@ def process_pending_email_queue(
             return {"processed": 0, "sent": 0, "requeued": 0, "failed": 0}
 
         now = datetime.now(timezone.utc)
+        q = db.query(EmailLog).filter(
+            EmailLog.status == "PENDING",
+            EmailLog.payload_json.isnot(None),
+            (EmailLog.next_retry_at.is_(None)) | (EmailLog.next_retry_at <= now),
+        )
+        if notification_types:
+            q = q.filter(EmailLog.notification_type.in_(list(notification_types)))
         due_logs = (
-            db.query(EmailLog)
-            .filter(
-                EmailLog.status == "PENDING",
-                EmailLog.payload_json.isnot(None),
-                (EmailLog.next_retry_at.is_(None)) | (EmailLog.next_retry_at <= now),
-            )
-            .order_by(EmailLog.created_at.asc(), EmailLog.id.asc())
+            q.order_by(EmailLog.created_at.asc(), EmailLog.id.asc())
             .limit(batch_size)
             .all()
         )
@@ -2669,6 +2696,161 @@ def enqueue_faculty_request_notifications(
     return queued
 
 
+def _collect_final_acceptance_groups(db: Session) -> tuple[list[Team], dict[tuple[int, str], tuple[object, list[Team]]]]:
+    """Load all finally-accepted teams and group them by (faculty.id, academic_year)."""
+    from app.models import Faculty, FacultyTeamAllocation
+    from app.services.faculty_service import resolve_team_academic_year
+
+    teams = (
+        db.query(Team)
+        .options(
+            joinedload(Team.members).joinedload(TeamMember.student),
+            joinedload(Team.leader),
+        )
+        .filter(Team.is_final_accepted.is_(True))
+        .order_by(Team.id.asc())
+        .all()
+    )
+    if not teams:
+        return [], {}
+
+    team_ids = [t.id for t in teams]
+    approved_allocs = (
+        db.query(FacultyTeamAllocation)
+        .filter(FacultyTeamAllocation.team_id.in_(team_ids))
+        .all()
+    )
+    alloc_fac_by_team = {a.team_id: a.faculty_id for a in approved_allocs}
+    fac_ids = {
+        fid
+        for fid in (
+            *(t.final_accepted_by for t in teams),
+            *(alloc_fac_by_team.get(t.id) for t in teams),
+        )
+        if fid is not None
+    }
+    fac_map = (
+        {f.id: f for f in db.query(Faculty).filter(Faculty.id.in_(fac_ids)).all()}
+        if fac_ids
+        else {}
+    )
+
+    groups: dict[tuple[int, str], tuple[object, list[Team]]] = {}
+    for team in teams:
+        fac_id = team.final_accepted_by or alloc_fac_by_team.get(team.id)
+        fac = fac_map.get(fac_id) if fac_id else None
+        if fac is None:
+            continue
+        yr_label, is_known_yr, _ = resolve_team_academic_year(team.team_number)
+        if not is_known_yr:
+            yr_label = "Second Year" if (team.team_number or "").upper().startswith("25") else "Third Year"
+        key = (fac.id, yr_label)
+        if key not in groups:
+            groups[key] = (fac, [])
+        groups[key][1].append(team)
+    return teams, groups
+
+
+def preview_missing_final_acceptance_emails(db: Session) -> dict:
+    """Count missing and pending final acceptance notifications for all finally-accepted teams."""
+    teams, groups = _collect_final_acceptance_groups(db)
+    expected_keys: list[tuple[str, str]] = []
+    for (fac_id, yr_label), (fac, grp_teams) in groups.items():
+        scope_slug = re.sub(r"[^a-z0-9]+", "_", yr_label.lower()).strip("_") or "all"
+        fac_email = _resolve_faculty_email(db, fac)
+        if fac_email:
+            expected_keys.append((f"FINAL_FACULTY_ALLOCATION:fac:{fac_id}:scope:{scope_slug}", "FACULTY"))
+        for team in grp_teams:
+            alloc_ver = int(getattr(team, "allocation_version", 1) or 1)
+            for member in sorted(team.members, key=lambda m: m.member_order):
+                addr = _resolve_member_email(member)
+                if VALID_EMAIL_RE.match(addr):
+                    expected_keys.append(
+                        (f"FINAL_STUDENT_ACCEPTANCE:team:{team.id}:ver:{alloc_ver}:member:{member.id}", "STUDENT")
+                    )
+
+    key_list = [k for k, _ in expected_keys]
+    existing_by_key: dict[str, str] = {}
+    if key_list:
+        for row in (
+            db.query(EmailLog.idempotency_key, EmailLog.status)
+            .filter(EmailLog.idempotency_key.in_(key_list))
+            .all()
+        ):
+            if row[0]:
+                existing_by_key[row[0]] = (row[1] or "").upper()
+
+    missing_student = 0
+    missing_faculty = 0
+    pending_existing = 0
+    already_sent = 0
+    for key, role in expected_keys:
+        st = existing_by_key.get(key)
+        if st is None:
+            if role == "FACULTY":
+                missing_faculty += 1
+            else:
+                missing_student += 1
+        elif st in ("SENT", "ACCEPTED", "DELIVERED"):
+            already_sent += 1
+        else:
+            pending_existing += 1
+
+    return {
+        "final_accepted_teams_count": len(teams),
+        "missing_student_emails_count": missing_student,
+        "missing_faculty_emails_count": missing_faculty,
+        "pending_existing_count": pending_existing,
+        "already_sent_count": already_sent,
+        "total_to_process": missing_student + missing_faculty + pending_existing,
+    }
+
+
+def recover_missing_final_acceptance_emails(db: Session) -> dict:
+    """Create missing final acceptance EmailLog jobs (idempotent) and trigger background Gmail dispatch."""
+    teams, groups = _collect_final_acceptance_groups(db)
+    preview = preview_missing_final_acceptance_emails(db)
+    newly_created_student = 0
+    newly_created_faculty = 0
+
+    for (_fac_id, yr_label), (fac, grp_teams) in groups.items():
+        latest_ts = max(
+            (t.final_accepted_at for t in grp_teams if t.final_accepted_at is not None),
+            default=fac.final_accepted_at,
+        )
+        jobs = enqueue_final_acceptance_notifications(
+            db,
+            faculty=fac,
+            approved_teams=grp_teams,
+            rejected_teams=[],
+            finalization_scope=yr_label,
+            final_accepted_at=latest_ts,
+            year_resolver=lambda _t, _yr=yr_label: _yr,
+        )
+        for job in jobs:
+            if job.id is None:
+                if job.recipient_role == "FACULTY":
+                    newly_created_faculty += 1
+                else:
+                    newly_created_student += 1
+
+    db.commit()
+    triggered = _trigger_background_email_queue(notification_types=AUTO_EVENT_NOTIFICATION_TYPES)
+    return {
+        "ok": True,
+        "final_accepted_teams_count": len(teams),
+        "queued_student_emails": newly_created_student,
+        "queued_faculty_emails": newly_created_faculty,
+        "pending_existing_count": preview["pending_existing_count"],
+        "already_sent_count": preview["already_sent_count"],
+        "queue_triggered": triggered,
+        "message": (
+            f"Queued {newly_created_student} missing student and {newly_created_faculty} missing faculty "
+            f"final acceptance email(s); dispatching {newly_created_student + newly_created_faculty + preview['pending_existing_count']} pending job(s) in background."
+        ),
+    }
+
+
 def enqueue_final_acceptance_notifications(
     db: Session,
     *,
@@ -2808,3 +2990,158 @@ def enqueue_final_acceptance_notifications(
                 queued.append(job)
 
     return queued
+
+
+def _collect_final_acceptance_groups(db: Session) -> tuple[list[Team], dict[tuple[int, str], tuple[object, list[Team]]]]:
+    """Load all finally-accepted teams and group them by (faculty.id, academic_year)."""
+    from app.models import Faculty, FacultyTeamAllocation
+    from app.services.faculty_service import resolve_team_academic_year
+
+    teams = (
+        db.query(Team)
+        .options(
+            joinedload(Team.members).joinedload(TeamMember.student),
+            joinedload(Team.leader),
+        )
+        .filter(Team.is_final_accepted.is_(True))
+        .order_by(Team.id.asc())
+        .all()
+    )
+    if not teams:
+        return [], {}
+
+    team_ids = [t.id for t in teams]
+    approved_allocs = (
+        db.query(FacultyTeamAllocation)
+        .filter(FacultyTeamAllocation.team_id.in_(team_ids))
+        .all()
+    )
+    alloc_fac_by_team = {a.team_id: a.faculty_id for a in approved_allocs}
+    fac_ids = {
+        fid
+        for fid in (
+            *(t.final_accepted_by for t in teams),
+            *(alloc_fac_by_team.get(t.id) for t in teams),
+        )
+        if fid is not None
+    }
+    fac_map = (
+        {f.id: f for f in db.query(Faculty).filter(Faculty.id.in_(fac_ids)).all()}
+        if fac_ids
+        else {}
+    )
+
+    groups: dict[tuple[int, str], tuple[object, list[Team]]] = {}
+    for team in teams:
+        fac_id = team.final_accepted_by or alloc_fac_by_team.get(team.id)
+        fac = fac_map.get(fac_id) if fac_id else None
+        if fac is None:
+            continue
+        yr_label, is_known_yr, _ = resolve_team_academic_year(team.team_number)
+        if not is_known_yr:
+            yr_label = "Second Year" if (team.team_number or "").upper().startswith("25") else "Third Year"
+        key = (fac.id, yr_label)
+        if key not in groups:
+            groups[key] = (fac, [])
+        groups[key][1].append(team)
+    return teams, groups
+
+
+def preview_missing_final_acceptance_emails(db: Session) -> dict:
+    """Count missing and pending final acceptance notifications for all finally-accepted teams."""
+    teams, groups = _collect_final_acceptance_groups(db)
+    expected_keys: list[tuple[str, str]] = []
+    for (fac_id, yr_label), (fac, grp_teams) in groups.items():
+        scope_slug = re.sub(r"[^a-z0-9]+", "_", yr_label.lower()).strip("_") or "all"
+        fac_email = _resolve_faculty_email(db, fac)
+        if fac_email:
+            expected_keys.append((f"FINAL_FACULTY_ALLOCATION:fac:{fac_id}:scope:{scope_slug}", "FACULTY"))
+        for team in grp_teams:
+            alloc_ver = int(getattr(team, "allocation_version", 1) or 1)
+            for member in sorted(team.members, key=lambda m: m.member_order):
+                addr = _resolve_member_email(member)
+                if VALID_EMAIL_RE.match(addr):
+                    expected_keys.append(
+                        (f"FINAL_STUDENT_ACCEPTANCE:team:{team.id}:ver:{alloc_ver}:member:{member.id}", "STUDENT")
+                    )
+
+    key_list = [k for k, _ in expected_keys]
+    existing_by_key: dict[str, str] = {}
+    if key_list:
+        for row in (
+            db.query(EmailLog.idempotency_key, EmailLog.status)
+            .filter(EmailLog.idempotency_key.in_(key_list))
+            .all()
+        ):
+            if row[0]:
+                existing_by_key[row[0]] = (row[1] or "").upper()
+
+    missing_student = 0
+    missing_faculty = 0
+    pending_existing = 0
+    already_sent = 0
+    for key, role in expected_keys:
+        st = existing_by_key.get(key)
+        if st is None:
+            if role == "FACULTY":
+                missing_faculty += 1
+            else:
+                missing_student += 1
+        elif st in ("SENT", "ACCEPTED", "DELIVERED"):
+            already_sent += 1
+        else:
+            pending_existing += 1
+
+    return {
+        "final_accepted_teams_count": len(teams),
+        "missing_student_emails_count": missing_student,
+        "missing_faculty_emails_count": missing_faculty,
+        "pending_existing_count": pending_existing,
+        "already_sent_count": already_sent,
+        "total_to_process": missing_student + missing_faculty + pending_existing,
+    }
+
+
+def recover_missing_final_acceptance_emails(db: Session) -> dict:
+    """Create missing final acceptance EmailLog jobs (idempotent) and trigger background Gmail dispatch."""
+    teams, groups = _collect_final_acceptance_groups(db)
+    preview = preview_missing_final_acceptance_emails(db)
+    newly_created_student = 0
+    newly_created_faculty = 0
+
+    for (_fac_id, yr_label), (fac, grp_teams) in groups.items():
+        latest_ts = max(
+            (t.final_accepted_at for t in grp_teams if t.final_accepted_at is not None),
+            default=fac.final_accepted_at,
+        )
+        jobs = enqueue_final_acceptance_notifications(
+            db,
+            faculty=fac,
+            approved_teams=grp_teams,
+            rejected_teams=[],
+            finalization_scope=yr_label,
+            final_accepted_at=latest_ts,
+            year_resolver=lambda _t, _yr=yr_label: _yr,
+        )
+        for job in jobs:
+            if job.id is None:
+                if job.recipient_role == "FACULTY":
+                    newly_created_faculty += 1
+                else:
+                    newly_created_student += 1
+
+    db.commit()
+    triggered = _trigger_background_email_queue(notification_types=AUTO_EVENT_NOTIFICATION_TYPES)
+    return {
+        "ok": True,
+        "final_accepted_teams_count": len(teams),
+        "queued_student_emails": newly_created_student,
+        "queued_faculty_emails": newly_created_faculty,
+        "pending_existing_count": preview["pending_existing_count"],
+        "already_sent_count": preview["already_sent_count"],
+        "queue_triggered": triggered,
+        "message": (
+            f"Queued {newly_created_student} missing student and {newly_created_faculty} missing faculty "
+            f"final acceptance email(s); dispatching {newly_created_student + newly_created_faculty + preview['pending_existing_count']} pending job(s) in background."
+        ),
+    }

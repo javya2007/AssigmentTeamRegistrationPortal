@@ -48,6 +48,8 @@ from app.schemas import (
     EmailConfigStatusResponse,
     EmailConfigUpdateRequest,
     EmailLogItem,
+    FinalAcceptanceRecoveryPreviewResponse,
+    FinalAcceptanceRecoveryResponse,
     ResendTestRequest,
     ResendTestResponse,
     ResendVerifyResponse,
@@ -68,6 +70,8 @@ from app.services.email_service import (
     get_email_queue_state,
     pause_email_queue,
     preview_bulk_student_emails,
+    preview_missing_final_acceptance_emails,
+    recover_missing_final_acceptance_emails,
     resend_single_email_log,
     resume_email_queue,
     retry_all_failed_emails,
@@ -1835,6 +1839,33 @@ def retry_failed_emails_bulk(
     result = retry_all_failed_emails(db)
     cache_delete(ADMIN_STATS_CACHE_KEY)
     return BulkEmailRetryResponse(**result)
+
+
+@router.get(
+    "/emails/recover-final-acceptance/preview",
+    response_model=FinalAcceptanceRecoveryPreviewResponse,
+)
+def preview_recover_final_acceptance_emails(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return FinalAcceptanceRecoveryPreviewResponse(
+        **preview_missing_final_acceptance_emails(db)
+    )
+
+
+@router.post(
+    "/emails/recover-final-acceptance",
+    response_model=FinalAcceptanceRecoveryResponse,
+    dependencies=[Depends(rate_limit("admin_email_send", 5, 60))],
+)
+def execute_recover_final_acceptance_emails(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    result = recover_missing_final_acceptance_emails(db)
+    cache_delete(ADMIN_STATS_CACHE_KEY)
+    return FinalAcceptanceRecoveryResponse(**result)
 
 
 @router.post(

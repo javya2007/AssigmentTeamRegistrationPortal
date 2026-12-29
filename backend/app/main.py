@@ -103,6 +103,16 @@ async def lifespan(_app: FastAPI):
             recovered_jobs = recover_stale_email_jobs()
             if recovered_jobs:
                 logger.info("Recovered %s stale email queue jobs.", recovered_jobs)
+            from app.services.email_service import (
+                AUTO_EVENT_NOTIFICATION_TYPES,
+                _parse_bool_env,
+                _trigger_background_email_queue,
+            )
+
+            if _parse_bool_env("EMAIL_AUTO_SEND_ENABLED", settings.EMAIL_AUTO_SEND_ENABLED):
+                _trigger_background_email_queue()
+            else:
+                _trigger_background_email_queue(notification_types=AUTO_EVENT_NOTIFICATION_TYPES)
         except Exception:
             pass
         if settings.AUTO_SEED_ON_STARTUP:

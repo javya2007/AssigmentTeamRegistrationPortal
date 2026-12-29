@@ -2233,14 +2233,19 @@ def select_student_faculty_guide(
     if queued_jobs:
         try:
             from app.services.email_service import (
-                _parse_bool_env,
+                AUTO_EVENT_NOTIFICATION_TYPES,
                 _trigger_background_email_queue,
             )
 
-            if _parse_bool_env("EMAIL_AUTO_SEND_ENABLED", settings.EMAIL_AUTO_SEND_ENABLED):
-                _trigger_background_email_queue()
+            _trigger_background_email_queue(
+                notification_types=AUTO_EVENT_NOTIFICATION_TYPES
+            )
         except Exception:
-            pass
+            import logging
+
+            logging.getLogger(__name__).exception(
+                "Failed to trigger background email queue after faculty selection"
+            )
 
     return StudentFacultyGuideSelectResponse(
         ok=True,
@@ -2949,21 +2954,40 @@ def final_accept_faculty_teams(
                 year_resolver=_resolve_yr,
             )
         except Exception:
-            pass
+            import logging
+
+            logging.getLogger(__name__).exception(
+                "Failed to enqueue final acceptance notifications for faculty %s",
+                fac.id,
+            )
+
+        eligible_student_recipients = sum(
+            1 for job in final_queued if getattr(job, "recipient_role", "STUDENT") == "STUDENT"
+        )
+        faculty_recipients = sum(
+            1 for job in final_queued if getattr(job, "recipient_role", None) == "FACULTY"
+        )
+        emails_queued_count = len(final_queued)
 
         db.commit()
         _invalidate_faculty_caches()
         if final_queued:
             try:
                 from app.services.email_service import (
-                    _parse_bool_env,
+                    AUTO_EVENT_NOTIFICATION_TYPES,
                     _trigger_background_email_queue,
                 )
 
-                if _parse_bool_env("EMAIL_AUTO_SEND_ENABLED", settings.EMAIL_AUTO_SEND_ENABLED):
-                    _trigger_background_email_queue()
+                _trigger_background_email_queue(
+                    notification_types=AUTO_EVENT_NOTIFICATION_TYPES
+                )
             except Exception:
-                pass
+                import logging
+
+                logging.getLogger(__name__).exception(
+                    "Failed to trigger background email queue after final acceptance for faculty %s",
+                    fac.id,
+                )
     except HTTPException:
         db.rollback()
         raise
@@ -2982,6 +3006,9 @@ def final_accept_faculty_teams(
         expected_student_count=exp_cnt,
         actual_student_count=act_cnt,
         final_accepted_at=now,
+        eligible_student_recipients=eligible_student_recipients,
+        faculty_recipients=faculty_recipients,
+        emails_queued=emails_queued_count,
     )
 
 

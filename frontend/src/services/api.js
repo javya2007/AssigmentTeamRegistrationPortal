@@ -587,6 +587,13 @@ export const api = {
       method: 'POST',
       timeoutMs: 120000,
     }),
+  previewRecoverFinalAcceptanceEmails: () =>
+    request('/api/admin/emails/recover-final-acceptance/preview'),
+  recoverFinalAcceptanceEmails: () =>
+    request('/api/admin/emails/recover-final-acceptance', {
+      method: 'POST',
+      timeoutMs: 120000,
+    }),
   downloadExcelReport: (filename) =>
     downloadFile(`/api/admin/reports/${filename}`, filename),
   downloadAllReportsZip: () =>

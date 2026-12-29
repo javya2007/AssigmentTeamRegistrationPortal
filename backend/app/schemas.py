@@ -502,6 +502,26 @@ class BulkEmailPreviewResponse(BaseModel):
     eligible_recipients: int
 
 
+class FinalAcceptanceRecoveryPreviewResponse(BaseModel):
+    final_accepted_teams_count: int
+    missing_student_emails_count: int
+    missing_faculty_emails_count: int
+    pending_existing_count: int
+    already_sent_count: int
+    total_to_process: int
+
+
+class FinalAcceptanceRecoveryResponse(BaseModel):
+    ok: bool = True
+    final_accepted_teams_count: int
+    queued_student_emails: int
+    queued_faculty_emails: int
+    pending_existing_count: int
+    already_sent_count: int
+    queue_triggered: bool = False
+    message: str
+
+
 class AdminEmailOverviewResponse(BaseModel):
     total_emails: int
     eligible_students_count: int = 0
@@ -1906,6 +1926,9 @@ class FacultyFinalAcceptanceResponse(BaseModel):
     expected_student_count: int
     actual_student_count: int
     final_accepted_at: datetime
+    eligible_student_recipients: int = 0
+    faculty_recipients: int = 0
+    emails_queued: int = 0
 
 
 class FacultyPortalDashboardResponse(BaseModel):

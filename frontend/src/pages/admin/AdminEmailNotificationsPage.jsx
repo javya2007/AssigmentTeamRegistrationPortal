@@ -52,6 +52,10 @@ export default function AdminEmailNotificationsPage() {
   const [confirmSendAllOpen, setConfirmSendAllOpen] = useState(false)
   const [bulkPreview, setBulkPreview] = useState(null)
   const [loadingPreview, setLoadingPreview] = useState(false)
+  const [recoverOpen, setRecoverOpen] = useState(false)
+  const [recoverPreview, setRecoverPreview] = useState(null)
+  const [loadingRecoverPreview, setLoadingRecoverPreview] = useState(false)
+  const [recoveringFinal, setRecoveringFinal] = useState(false)
   const [batchLimit, setBatchLimit] = useState('')
   const [resendingId, setResendingId] = useState(null)
   const [detailLog, setDetailLog] = useState(null)
@@ -297,6 +301,27 @@ export default function AdminEmailNotificationsPage() {
     }
   }
 
+  const handleConfirmRecoverFinal = async () => {
+    if (recoveringFinal) return
+    setRecoveringFinal(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await api.recoverFinalAcceptanceEmails()
+      setRecoverOpen(false)
+      setNotice(
+        res.message ||
+          `Queued ${res.queued_student_emails} student and ${res.queued_faculty_emails} faculty final acceptance email(s).`
+      )
+      loadData()
+    } catch (err) {
+      setRecoverOpen(false)
+      setError(err.message || 'Failed to recover final acceptance emails.')
+    } finally {
+      setRecoveringFinal(false)
+    }
+  }
+
   const logs = overview?.logs || []
   const domainWarning = ''
   const domainBlocked = false
@@ -338,6 +363,22 @@ export default function AdminEmailNotificationsPage() {
           >
             <Eye className="h-4 w-4 text-[#010D47]" />
             Preview Templates
+          </button>
+          <button
+            type="button"
+            disabled={recoveringFinal}
+            onClick={() => {
+              setRecoverOpen(true)
+              setLoadingRecoverPreview(true)
+              api.previewRecoverFinalAcceptanceEmails()
+                .then((p) => setRecoverPreview(p))
+                .catch(() => setRecoverPreview(null))
+                .finally(() => setLoadingRecoverPreview(false))
+            }}
+            className="btn-outline py-2.5 px-4 text-xs sm:text-sm disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 text-[#010D47] ${recoveringFinal ? 'animate-spin' : ''}`} />
+            {recoveringFinal ? 'Recovering...' : 'Recover Missing Final Acceptance Emails'}
           </button>
           <button
             type="button"
@@ -1067,6 +1108,37 @@ export default function AdminEmailNotificationsPage() {
             <p className="text-slate-600">
               Eligible recipients: <strong>{overview?.eligible_students_count ?? 0}</strong>
             </p>
+          )}
+        </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={recoverOpen}
+        title="Recover Missing Final Acceptance Emails?"
+        message="This checks all finally accepted teams, queues any missing student or faculty confirmation emails without duplicating already-sent messages, and starts background Gmail API delivery."
+        confirmLabel="Confirm & Dispatch Emails"
+        cancelLabel="Cancel"
+        loadingLabel="Recovering..."
+        loading={recoveringFinal}
+        onCancel={() => {
+          if (!recoveringFinal) setRecoverOpen(false)
+        }}
+        onConfirm={handleConfirmRecoverFinal}
+      >
+        <div className="mt-2 rounded-xl border border-slate-200 bg-[#F5F7FC] p-3 text-xs space-y-1.5">
+          {loadingRecoverPreview ? (
+            <p className="text-slate-500">Scanning finally accepted teams and email logs...</p>
+          ) : recoverPreview ? (
+            <div className="grid grid-cols-2 gap-2">
+              <div>Finally Accepted Teams: <strong>{recoverPreview.final_accepted_teams_count}</strong></div>
+              <div>Already Sent (Skipped): <strong className="text-emerald-700">{recoverPreview.already_sent_count}</strong></div>
+              <div>Missing Student Emails: <strong className="text-amber-700">{recoverPreview.missing_student_emails_count}</strong></div>
+              <div>Missing Faculty Emails: <strong className="text-amber-700">{recoverPreview.missing_faculty_emails_count}</strong></div>
+              <div>Pending in Queue: <strong className="text-[#010D47]">{recoverPreview.pending_existing_count}</strong></div>
+              <div>Total to Dispatch: <strong className="text-[#010D47]">{recoverPreview.total_to_process}</strong></div>
+            </div>
+          ) : (
+            <p className="text-rose-600">Unable to load recovery preview. You can still retry.</p>
           )}
         </div>
       </ConfirmDialog>
