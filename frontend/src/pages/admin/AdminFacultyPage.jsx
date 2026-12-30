@@ -121,6 +121,9 @@ export default function AdminFacultyPage() {
   const [totalPages, setTotalPages] = useState(1)
   const [totalCount, setTotalCount] = useState(0)
 
+  // Editable 2P/3P/4P team counts state (Faculty-wise Reports tab)
+  const [countDrafts, setCountDrafts] = useState({})
+  const [savingCountId, setSavingCountId] = useState(null)
   const [yearAllocSummary, setYearAllocSummary] = useState(null)
   const [yearAllocDrafts, setYearAllocDrafts] = useState({})
   const [savingYearAllocId, setSavingYearAllocId] = useState(null)
@@ -441,7 +444,7 @@ export default function AdminFacultyPage() {
     },
     {
       intervalMs: 10000,
-      enabled: savingYearAllocId === null,
+      enabled: savingCountId === null && savingYearAllocId === null,
     }
   )
 
@@ -764,6 +767,135 @@ export default function AdminFacultyPage() {
       setUnallocateTarget(null)
     } finally {
       setUnallocating(false)
+    }
+  }
+
+  const getRowCounts = (f) => {
+    if (!f) {
+      return {
+        two_p_teams: 0,
+        three_p_teams: 0,
+        four_p_teams: 0,
+        max_teams: 4,
+        allocated_teams: 0,
+        remaining_slots: 4,
+        total_teams: 0,
+        total_students: 0,
+      }
+    }
+    const draft = countDrafts[f.id]
+    const twoP = draft?.two_p_teams !== undefined ? Number(draft.two_p_teams) : Number(f.two_p_teams || 0)
+    const threeP = draft?.three_p_teams !== undefined ? Number(draft.three_p_teams) : Number(f.three_p_teams || 0)
+    const fourP = draft?.four_p_teams !== undefined ? Number(draft.four_p_teams) : Number(f.four_p_teams || 0)
+    const maxTeams = draft?.max_teams !== undefined ? Number(draft.max_teams) : Number(f.max_teams ?? 4)
+    const safe2 = Number.isFinite(twoP) && twoP >= 0 ? Math.floor(twoP) : 0
+    const safe3 = Number.isFinite(threeP) && threeP >= 0 ? Math.floor(threeP) : 0
+    const safe4 = Number.isFinite(fourP) && fourP >= 0 ? Math.floor(fourP) : 0
+    const safeMax = Number.isFinite(maxTeams) && maxTeams >= 0 ? Math.min(50, Math.floor(maxTeams)) : 4
+    const allocated = Number(f.allocated_teams || 0)
+    return {
+      two_p_teams: safe2,
+      three_p_teams: safe3,
+      four_p_teams: safe4,
+      max_teams: safeMax,
+      allocated_teams: allocated,
+      remaining_slots: Math.max(0, safeMax - allocated),
+      total_teams: safe2 + safe3 + safe4,
+      total_students: 2 * safe2 + 3 * safe3 + 4 * safe4,
+    }
+  }
+
+  const handleCountDraftChange = (f, field, rawValue) => {
+    const cap = field === 'max_teams' ? 50 : 999
+    const parsed = rawValue === '' ? 0 : Math.max(0, Math.min(cap, Math.floor(Number(rawValue) || 0)))
+    setCountDrafts((prev) => {
+      const current = prev[f.id] || {
+        two_p_teams: f.two_p_teams || 0,
+        three_p_teams: f.three_p_teams || 0,
+        four_p_teams: f.four_p_teams || 0,
+        max_teams: f.max_teams ?? 4,
+      }
+      return {
+        ...prev,
+        [f.id]: {
+          ...current,
+          [field]: parsed,
+        },
+      }
+    })
+  }
+
+  const handleSaveRowCounts = async (f) => {
+    const next = getRowCounts(f)
+    if (
+      next.two_p_teams === (f.two_p_teams || 0) &&
+      next.three_p_teams === (f.three_p_teams || 0) &&
+      next.four_p_teams === (f.four_p_teams || 0) &&
+      next.max_teams === (f.max_teams ?? 4)
+    ) {
+      return
+    }
+    const prevFaculties = faculties
+    const prevOverview = overview
+    const optimisticItem = {
+      ...f,
+      two_p_teams: next.two_p_teams,
+      three_p_teams: next.three_p_teams,
+      four_p_teams: next.four_p_teams,
+      max_teams: next.max_teams,
+      remaining_slots: next.remaining_slots,
+      total_teams: next.total_teams,
+      total_students: next.total_students,
+    }
+
+    setFaculties((prev) => prev.map((item) => (item.id === f.id ? optimisticItem : item)))
+    setOverview((prev) => {
+      if (!prev || !Array.isArray(prev.faculty_workload)) return prev
+      const nextWorkload = prev.faculty_workload.map((item) =>
+        item.id === f.id ? optimisticItem : item
+      )
+      return {
+        ...prev,
+        faculty_workload: nextWorkload,
+        assigned_faculty: nextWorkload.filter((x) => x.total_teams > 0).length,
+        total_two_p_teams: nextWorkload.reduce((s, x) => s + (x.two_p_teams || 0), 0),
+        total_three_p_teams: nextWorkload.reduce((s, x) => s + (x.three_p_teams || 0), 0),
+        total_four_p_teams: nextWorkload.reduce((s, x) => s + (x.four_p_teams || 0), 0),
+        total_allocated_teams: nextWorkload.reduce((s, x) => s + (x.total_teams || 0), 0),
+        total_students_under_faculty: nextWorkload.reduce((s, x) => s + (x.total_students || 0), 0),
+      }
+    })
+    setSavingCountId(f.id)
+    setError('')
+    try {
+      const updated = await api.updateFacultyTeamCounts(f.id, {
+        two_p_teams: next.two_p_teams,
+        three_p_teams: next.three_p_teams,
+        four_p_teams: next.four_p_teams,
+        max_teams: next.max_teams,
+      })
+      setFaculties((prev) => prev.map((item) => (item.id === f.id ? updated : item)))
+      setOverview((prev) => {
+        if (!prev || !Array.isArray(prev.faculty_workload)) return prev
+        const syncedWorkload = prev.faculty_workload.map((item) =>
+          item.id === f.id ? updated : item
+        )
+        return { ...prev, faculty_workload: syncedWorkload }
+      })
+      setCountDrafts((prev) => {
+        const copy = { ...prev }
+        delete copy[f.id]
+        return copy
+      })
+      setNotice(
+        `Saved team counts for ${f.name}: ${updated.two_p_teams} (2P), ${updated.three_p_teams} (3P), ${updated.four_p_teams} (4P) — ${updated.total_teams} teams, ${updated.total_students} students.`
+      )
+    } catch (err) {
+      setFaculties(prevFaculties)
+      setOverview(prevOverview)
+      setError(err.message || `Failed to save team counts for ${f.name}.`)
+    } finally {
+      setSavingCountId(null)
     }
   }
 
