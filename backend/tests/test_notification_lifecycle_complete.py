@@ -154,13 +154,13 @@ def test_complete_6_event_notification_lifecycle_with_mocked_sender():
         assert fac1.is_eligible_for_selection is True
         final_accept_faculty_teams(db, acc1, academic_year="Second Year")
         db.refresh(fac1)
-        # After FINAL ACCEPT, fac1 is immediately BLOCKED globally while existing teams remain intact
-        assert fac1.is_eligible_for_selection is False
+        # After Second Year FINAL ACCEPT, fac1 remains eligible for unfinished Third Year while Second Year is closed
+        assert fac1.is_eligible_for_selection is True
         assert db.query(EmailLog).filter(EmailLog.notification_type == "FINAL_STUDENT_ACCEPTANCE").count() == 2
         assert db.query(EmailLog).filter(EmailLog.notification_type == "FINAL_FACULTY_ALLOCATION").count() == 1
         assert db.query(EmailLog).filter(EmailLog.notification_type == "FINAL_REJECTION").count() == 0
 
-        # Another team cannot select blocked fac1 (raises 409)
+        # Another team already allocated to fac2 cannot overwrite fac1 without rejecting first (raises 409)
         import pytest
         from fastapi import HTTPException
         with pytest.raises(HTTPException) as exc_info:

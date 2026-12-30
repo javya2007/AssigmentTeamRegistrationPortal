@@ -2020,19 +2020,51 @@ export default function FacultyDashboardPage() {
           </div>
         </div>
 
-        {profile && profile.is_eligible_for_selection === false && (
-          <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-[#FEE2E2] p-4 text-xs sm:text-sm text-[#991B1B]">
-            <Lock className="h-5 w-5 shrink-0 mt-0.5 text-[#DC2626]" />
-            <div>
-              <p className="font-extrabold uppercase tracking-wide">
-                FACULTY ALLOCATION CLOSED
-              </p>
-              <p className="mt-0.5 font-medium">
-                Final acceptance has been completed. Your profile is now marked as BLOCKED for new student team selections, while all existing allocated teams remain intact.
-              </p>
-            </div>
-          </div>
-        )}
+        {(() => {
+          if (!profile || !countValidation) return null
+          const sy = countValidation.second_year
+          const ty = countValidation.third_year
+          const needSy = (sy?.expected_student_count || 0) > 0
+          const needTy = (ty?.expected_student_count || 0) > 0
+          const allApplicableFinalized =
+            (needSy || needTy) &&
+            (!needSy || Boolean(sy?.already_final_accepted)) &&
+            (!needTy || Boolean(ty?.already_final_accepted))
+
+          if (allApplicableFinalized) {
+            return (
+              <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs sm:text-sm text-emerald-900">
+                <CheckCircle2 className="h-5 w-5 shrink-0 mt-0.5 text-emerald-600" />
+                <div>
+                  <p className="font-extrabold uppercase tracking-wide">
+                    FACULTY ALLOCATION COMPLETED
+                  </p>
+                  <p className="mt-0.5 font-medium">
+                    Final acceptance has been completed for all applicable academic years. New student team selections are now closed while all allocated teams remain intact.
+                  </p>
+                </div>
+              </div>
+            )
+          }
+
+          if (profile.is_eligible_for_selection === false) {
+            return (
+              <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-[#FEE2E2] p-4 text-xs sm:text-sm text-[#991B1B]">
+                <Lock className="h-5 w-5 shrink-0 mt-0.5 text-[#DC2626]" />
+                <div>
+                  <p className="font-extrabold uppercase tracking-wide">
+                    FACULTY ALLOCATION BLOCKED
+                  </p>
+                  <p className="mt-0.5 font-medium">
+                    Your profile is currently blocked by the administrator for new student team selections, while all existing allocated teams remain intact.
+                  </p>
+                </div>
+              </div>
+            )
+          }
+
+          return null
+        })()}
 
         {/* Approval Summary Cards */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -2096,6 +2128,14 @@ export default function FacultyDashboardPage() {
               .filter(({ key }) => !academicYearFilter || key === academicYearFilter)
               .map(({ key, title, buttonText, summary }) => {
               if (!summary) return null
+              const availableSlots =
+                typeof summary.remaining_student_capacity === 'number'
+                  ? summary.remaining_student_capacity
+                  : Math.max(0, (summary.expected_student_count || 0) - (summary.actual_student_count || 0) - (summary.pending_student_count || 0))
+              const selectionOpen =
+                typeof summary.is_selection_open === 'boolean'
+                  ? summary.is_selection_open
+                  : (summary.expected_student_count || 0) > 0 && !summary.already_final_accepted && availableSlots > 0
               return (
                 <div
                   key={key}
@@ -2106,20 +2146,46 @@ export default function FacultyDashboardPage() {
                       <h3 className="text-sm font-extrabold text-[#010D47]">
                         {title}
                       </h3>
-                      {(summary.already_final_accepted || summary.is_matched) && (
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-extrabold ${
-                            summary.already_final_accepted
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-emerald-100 text-emerald-800'
-                          }`}
-                        >
-                          {summary.already_final_accepted ? 'Final Accepted' : 'Count Matched'}
-                        </span>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {summary.already_final_accepted ? (
+                          <>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-extrabold text-white">
+                              Final Accepted
+                            </span>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2.5 py-1 text-[11px] font-bold text-slate-700">
+                              Selection Closed
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${
+                                selectionOpen
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {selectionOpen ? 'Selection Open' : 'Selection Closed'}
+                            </span>
+                            {summary.pending_teams > 0 ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">
+                                Awaiting Approval
+                              </span>
+                            ) : availableSlots > 0 ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">
+                                Awaiting Additional Students
+                              </span>
+                            ) : summary.is_matched ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-extrabold text-emerald-800">
+                                Count Matched
+                              </span>
+                            ) : null}
+                          </>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
                       <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-center">
                         <div className="text-[10px] font-bold uppercase text-slate-500">Expected</div>
                         <div className="text-base font-black text-[#010D47]">{summary.expected_student_count}</div>
@@ -2127,6 +2193,12 @@ export default function FacultyDashboardPage() {
                       <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-center">
                         <div className="text-[10px] font-bold uppercase text-slate-500">Actual</div>
                         <div className="text-base font-black text-[#010D47]">{summary.actual_student_count}</div>
+                      </div>
+                      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-center">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Available</div>
+                        <div className={`text-base font-black ${availableSlots > 0 && !summary.already_final_accepted ? 'text-emerald-700' : 'text-slate-600'}`}>
+                          {summary.already_final_accepted ? 0 : availableSlots}
+                        </div>
                       </div>
                       <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-center">
                         <div className="text-[10px] font-bold uppercase text-slate-500">Difference</div>

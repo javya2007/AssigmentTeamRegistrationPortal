@@ -179,30 +179,115 @@ def _resolve_academic_year_label(student: Student | None, team: Team | None = No
     return "III Year"
 
 
+def _compute_faculty_year_occupancy_and_finalization(
+    db: Session,
+    academic_year: str,
+    faculty_ids: list[int] | None = None,
+) -> dict[int, dict[str, int | bool]]:
+    """Aggregate per-faculty occupancy (excluding REJECTED) and finalization strictly for one academic year.
+
+    Resolves academic year by Team.team_number prefix first (25CSE -> II Year, 24CSE -> III Year),
+    falling back to leader Student.year/semester only when the team prefix is unknown.
+    """
+    tn_upper = func.upper(func.coalesce(Team.team_number, ""))
+    if academic_year == "II Year":
+        year_filter = tn_upper.like("25CSE%") | (
+            (~tn_upper.like("24CSE%"))
+            & ((Student.year == "II Year") | (Student.semester == "II-II"))
+        )
+    else:
+        year_filter = tn_upper.like("24CSE%") | (
+            (~tn_upper.like("25CSE%"))
+            & (
+                (Student.year == "III Year")
+                | (Student.semester == "III-II")
+                | ((Student.year.is_(None)) & (Student.semester.is_(None)))
+            )
+        )
+
+    status_upper = func.upper(func.coalesce(Team.approval_status, "PENDING"))
+    is_occupied = status_upper.in_(("PENDING", "APPROVED"))
+
+    stmt = (
+        select(
+            FacultyTeamAllocation.faculty_id,
+            func.coalesce(
+                func.sum(case((is_occupied, Team.team_size), else_=0)),
+                0,
+            ).label("occupied_students"),
+            func.coalesce(
+                func.sum(case((status_upper == "PENDING", Team.team_size), else_=0)),
+                0,
+            ).label("pending_students"),
+            func.coalesce(
+                func.sum(case((status_upper == "APPROVED", Team.team_size), else_=0)),
+                0,
+            ).label("approved_students"),
+            func.coalesce(
+                func.sum(case((Team.is_final_accepted.is_(True), 1), else_=0)),
+                0,
+            ).label("final_accepted_teams"),
+            func.coalesce(
+                func.sum(case((status_upper == "PENDING", 1), else_=0)),
+                0,
+            ).label("pending_teams"),
+            func.coalesce(
+                func.sum(case((is_occupied & (Team.team_size == 2), 1), else_=0)),
+                0,
+            ).label("occ_2p"),
+            func.coalesce(
+                func.sum(case((is_occupied & (Team.team_size == 3), 1), else_=0)),
+                0,
+            ).label("occ_3p"),
+            func.coalesce(
+                func.sum(case((is_occupied & (Team.team_size == 4), 1), else_=0)),
+                0,
+            ).label("occ_4p"),
+        )
+        .join(Team, Team.id == FacultyTeamAllocation.team_id)
+        .outerjoin(Student, Student.id == Team.leader_student_id)
+        .where(year_filter)
+        .group_by(FacultyTeamAllocation.faculty_id)
+    )
+    if faculty_ids:
+        stmt = stmt.where(FacultyTeamAllocation.faculty_id.in_(faculty_ids))
+
+    result: dict[int, dict[str, int | bool]] = {}
+    for row in db.execute(stmt).all():
+        fid = int(row.faculty_id)
+        fin_cnt = int(row.final_accepted_teams or 0)
+        pen_cnt = int(row.pending_teams or 0)
+        result[fid] = {
+            "occupied_students": int(row.occupied_students or 0),
+            "pending_students": int(row.pending_students or 0),
+            "approved_students": int(row.approved_students or 0),
+            "final_accepted_teams": fin_cnt,
+            "pending_teams": pen_cnt,
+            "is_year_finalized": fin_cnt > 0 and pen_cnt == 0,
+            "occ_2p": int(row.occ_2p or 0),
+            "occ_3p": int(row.occ_3p or 0),
+            "occ_4p": int(row.occ_4p or 0),
+        }
+    return result
+
+
 def _compute_faculty_year_student_counts(
     db: Session, academic_year: str
 ) -> dict[int, int]:
-    """Sum Team.team_size per faculty_id strictly for the given academic_year ('II Year' or 'III Year')."""
-    if academic_year == "II Year":
-        year_filter = (Student.year == "II Year") | (Student.semester == "II-II")
-    else:
-        year_filter = (
-            (Student.year == "III Year")
-            | (Student.semester == "III-II")
-            | ((Student.year.is_(None)) & (Student.semester.is_(None)))
-        )
+    """Sum active (non-REJECTED) Team.team_size per faculty_id strictly for the given academic_year."""
+    occ = _compute_faculty_year_occupancy_and_finalization(db, academic_year)
+    return {fid: int(info["occupied_students"]) for fid, info in occ.items()}
 
-    rows = db.execute(
-        select(
-            FacultyTeamAllocation.faculty_id,
-            func.coalesce(func.sum(Team.team_size), 0),
-        )
-        .join(Team, Team.id == FacultyTeamAllocation.team_id)
-        .join(Student, Student.id == Team.leader_student_id)
-        .where(year_filter)
-        .group_by(FacultyTeamAllocation.faculty_id)
-    ).all()
-    return {int(fid): int(total or 0) for fid, total in rows}
+
+def _is_all_applicable_years_finalized(
+    fac: Faculty, *, ii_finalized: bool, iii_finalized: bool
+) -> bool:
+    """Return True only when every academic year configured with capacity > 0 has been finalized."""
+    need_ii = int(fac.ii_year_capacity or 0) > 0
+    need_iii = int(fac.iii_year_capacity or 0) > 0
+    if not need_ii and not need_iii:
+        return bool(ii_finalized or iii_finalized)
+    return (not need_ii or ii_finalized) and (not need_iii or iii_finalized)
 
 
 def _resolve_expected_student_count(fac: Faculty) -> int:
@@ -233,6 +318,7 @@ def _build_year_bucket_validation(
     approved_teams = 0
     rejected_teams = 0
     final_accepted_teams = 0
+    pending_regs: set[str] = set()
     approved_regs: set[str] = set()
     seen_regs: set[str] = set()
     dup_regs: set[str] = set()
@@ -244,6 +330,10 @@ def _build_year_bucket_validation(
         members = list(t.members or [])
         if st == "PENDING":
             pending_teams += 1
+            for m in members:
+                reg = (m.registration_number or "").strip().upper()
+                if reg:
+                    pending_regs.add(reg)
         elif st == "REJECTED":
             rejected_teams += 1
         elif st == "APPROVED":
@@ -265,10 +355,14 @@ def _build_year_bucket_validation(
                 approved_regs.add(reg)
 
     actual_students = len(approved_regs)
+    pending_students = len(pending_regs - approved_regs)
+    occupied_students = actual_students + pending_students
+    remaining_capacity = max(0, expected_students - occupied_students)
     diff = actual_students - expected_students
     already_final = (
         approved_teams > 0 and final_accepted_teams == approved_teams and pending_teams == 0
     )
+    is_selection_open = expected_students > 0 and not already_final and remaining_capacity > 0
     dup_list = sorted(dup_regs)
     inconsistent_list = sorted(set(inconsistent))
 
@@ -313,6 +407,9 @@ def _build_year_bucket_validation(
         batch_label=batch_label,
         expected_student_count=expected_students,
         actual_student_count=actual_students,
+        pending_student_count=pending_students,
+        remaining_student_capacity=remaining_capacity,
+        is_selection_open=is_selection_open,
         difference=diff,
         is_matched=is_matched,
         total_teams=total_teams,
@@ -633,11 +730,11 @@ def _serialize_faculty_summary(
         remaining_slots=remaining_slots,
         ii_year_capacity=fac.ii_year_capacity,
         iii_year_capacity=fac.iii_year_capacity,
-        is_eligible_for_selection=bool(getattr(fac, "is_eligible_for_selection", True)) and getattr(fac, "final_accepted_at", None) is None,
-        is_available=bool(getattr(fac, "is_eligible_for_selection", True)) and getattr(fac, "final_accepted_at", None) is None and fac.status == "Active",
+        is_eligible_for_selection=bool(getattr(fac, "is_eligible_for_selection", True)),
+        is_available=bool(getattr(fac, "is_eligible_for_selection", True)) and fac.status == "Active",
         availability_status=(
             "AVAILABLE"
-            if (bool(getattr(fac, "is_eligible_for_selection", True)) and getattr(fac, "final_accepted_at", None) is None and fac.status == "Active")
+            if (bool(getattr(fac, "is_eligible_for_selection", True)) and fac.status == "Active")
             else "BLOCKED"
         ),
         assisting_faculty_note=getattr(fac, "assisting_faculty_note", None),
@@ -2027,14 +2124,15 @@ def _build_year_faculty_options(
             .filter(
                 Faculty.status == "Active",
                 Faculty.is_eligible_for_selection.is_(True),
-                Faculty.final_accepted_at.is_(None),
             )
             .order_by(Faculty.original_serial_number.asc(), Faculty.id.asc())
             .all()
         )
-        year_assigned_map = _compute_faculty_year_student_counts(db, academic_year)
+        year_occ_map = _compute_faculty_year_occupancy_and_finalization(db, academic_year)
         alloc_counts_rows = (
             db.query(FacultyTeamAllocation.faculty_id, func.count(FacultyTeamAllocation.id))
+            .join(Team, Team.id == FacultyTeamAllocation.team_id)
+            .filter(func.upper(func.coalesce(Team.approval_status, "PENDING")).in_(("PENDING", "APPROVED")))
             .group_by(FacultyTeamAllocation.faculty_id)
             .all()
         )
@@ -2045,11 +2143,15 @@ def _build_year_faculty_options(
             cap = fac.ii_year_capacity if academic_year == "II Year" else fac.iii_year_capacity
             if cap is None or cap <= 0:
                 continue
-            assigned_students = year_assigned_map.get(fac.id, 0)
+            yinfo = year_occ_map.get(fac.id, {})
+            if bool(yinfo.get("is_year_finalized", False)):
+                continue
+            assigned_students = int(yinfo.get("occupied_students", 0))
             remaining = max(0, int(cap) - assigned_students)
+            if remaining < team_size:
+                continue
             allocated_teams = alloc_map.get(fac.id, 0)
             max_t = int(fac.max_teams if fac.max_teams is not None else 4)
-            can_accommodate = team_size in (2, 3, 4)
             items.append(
                 FacultyGuideOptionItem(
                     id=fac.id,
@@ -2064,7 +2166,7 @@ def _build_year_faculty_options(
                     max_teams=max_t,
                     allocated_teams=allocated_teams,
                     remaining_slots=remaining,
-                    can_accommodate=can_accommodate,
+                    can_accommodate=(remaining >= team_size),
                     is_full=(remaining < 2),
                 ).model_dump()
             )
@@ -2235,7 +2337,7 @@ def select_student_faculty_guide(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Selected faculty member was not found.",
         )
-    if fac.status != "Active" or not fac.is_eligible_for_selection or fac.final_accepted_at is not None:
+    if fac.status != "Active" or not fac.is_eligible_for_selection:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -2250,8 +2352,27 @@ def select_student_faculty_guide(
             detail=f"Selected faculty member has no {academic_year} student slots available.",
         )
 
-    # PHASE 1: Student Portal allows faculty selection regardless of allocated student count;
-    # exact student count validation is enforced in the Faculty Portal before final acceptance.
+    # Atomic per-year finalization & capacity revalidation under Faculty row lock (prevents over-allocation).
+    year_occ = _compute_faculty_year_occupancy_and_finalization(
+        db, academic_year, faculty_ids=[fac.id]
+    ).get(fac.id, {})
+    if bool(year_occ.get("is_year_finalized", False)):
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Selected faculty member has already finalized {academic_year} allocations.",
+        )
+    occupied_students = int(year_occ.get("occupied_students", 0))
+    remaining_slots = max(0, int(year_cap) - occupied_students)
+    if remaining_slots < int(locked_team.team_size):
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Selected faculty member only has {remaining_slots} remaining {academic_year} "
+                f"student slot(s), which cannot accommodate a {locked_team.team_size}-member team."
+            ),
+        )
 
     now = datetime.now(timezone.utc)
     previous_faculty_id = existing.faculty_id if existing is not None else None
@@ -3040,9 +3161,25 @@ def final_accept_faculty_teams(
             t.final_accepted_at = now
             t.final_accepted_by = fac.id
 
-        fac.final_accepted_at = now
-        fac.final_accepted_by = faculty_account.id
-        fac.is_eligible_for_selection = False
+        ii_finalized = bool(
+            (validation.second_year is not None and validation.second_year.already_final_accepted)
+            or normalized_year in (None, "Second Year")
+        )
+        iii_finalized = bool(
+            (validation.third_year is not None and validation.third_year.already_final_accepted)
+            or normalized_year in (None, "Third Year")
+        )
+        if _is_all_applicable_years_finalized(
+            fac, ii_finalized=ii_finalized, iii_finalized=iii_finalized
+        ):
+            fac.final_accepted_at = now
+            fac.final_accepted_by = faculty_account.id
+            fac.is_eligible_for_selection = False
+        else:
+            # Keep faculty globally eligible so the remaining unfinalized academic year stays open.
+            fac.final_accepted_at = None
+            fac.final_accepted_by = None
+            fac.is_eligible_for_selection = True
 
         yr_tag = f"{normalized_year} " if normalized_year else ""
         db.add(

@@ -1895,6 +1895,9 @@ class YearCountValidationSummary(BaseModel):
     batch_label: str
     expected_student_count: int = 0
     actual_student_count: int = 0
+    pending_student_count: int = 0
+    remaining_student_capacity: int = 0
+    is_selection_open: bool = True
     difference: int = 0
     is_matched: bool = False
     total_teams: int = 0
