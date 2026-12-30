@@ -2019,6 +2019,42 @@ def admin_export_faculty_approval_report(
 
 
 @router.get(
+    "/reports/faculty-approvals/teams",
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_get_faculty_approval_coverage_teams(
+    bucket: str = Query(default="all"),
+    academic_year: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    from app.services.faculty_approval_report_service import (
+        get_faculty_approval_coverage_teams,
+    )
+
+    return get_faculty_approval_coverage_teams(
+        db,
+        bucket=bucket,
+        academic_year=academic_year,
+        search=search,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
     "/reports/faculty-approvals/{faculty_id}",
     dependencies=[
         Depends(

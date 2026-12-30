@@ -962,6 +962,16 @@ export const api = {
       'Faculty_Approval_Report.xlsx'
     )
   },
+  getFacultyApprovalCoverageTeams: (filters = {}, options = {}) => {
+    const params = new URLSearchParams()
+    if (filters.bucket) params.set('bucket', filters.bucket)
+    if (filters.academic_year) params.set('academic_year', filters.academic_year)
+    if (filters.search) params.set('search', filters.search)
+    if (filters.page) params.set('page', String(filters.page))
+    if (filters.page_size) params.set('page_size', String(filters.page_size))
+    const qs = params.toString()
+    return request(`/api/admin/reports/faculty-approvals/teams${qs ? `?${qs}` : ''}`, options)
+  },
   getAdminTeamApprovals: ({
     faculty_id = '',
     academic_year = '',

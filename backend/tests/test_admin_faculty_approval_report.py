@@ -210,3 +210,35 @@ def test_faculty_approval_report_rbac_counts_detail_excel_and_cors(report_env):
     )
     assert pre.status_code in (200, 204)
     assert pre.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+    # Request coverage analytics (distinct teams; no double counting)
+    cov = data["request_coverage"]["all_years"]
+    assert cov["total_registered_teams"] == 5
+    assert cov["requests_submitted_teams"] == 5
+    assert cov["requests_not_submitted_teams"] == 0
+    assert cov["active_request_teams"] == 5
+    assert cov["needs_reselection_teams"] == 0
+    assert cov["final_accepted_teams"] == 1
+    assert cov["awaiting_final_acceptance_teams"] == 2
+    assert cov["request_submission_pct"] == 100.0
+    assert cov["approval_pct"] == 60.0
+
+    # Clickable team list endpoint RBAC & bucket filters
+    assert client.get("/api/admin/reports/faculty-approvals/teams").status_code == 401
+    assert client.get("/api/admin/reports/faculty-approvals/teams", headers=student_headers).status_code == 403
+    await_res = client.get(
+        "/api/admin/reports/faculty-approvals/teams?bucket=awaiting_final_acceptance",
+        headers=admin_headers,
+    )
+    assert await_res.status_code == 200
+    assert await_res.json()["total"] == 2
+    never_res = client.get(
+        "/api/admin/reports/faculty-approvals/teams?bucket=never_submitted",
+        headers=admin_headers,
+    )
+    assert never_res.status_code == 200 and never_res.json()["total"] == 0
+    fin_res = client.get(
+        "/api/admin/reports/faculty-approvals/teams?bucket=final_accepted",
+        headers=admin_headers,
+    )
+    assert fin_res.status_code == 200 and fin_res.json()["total"] == 1

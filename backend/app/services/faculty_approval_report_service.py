@@ -324,6 +324,7 @@ def _compute_bucket_counts(records: list[dict[str, Any]]) -> dict[str, Any]:
             rejected_ids.add(tid)
 
     is_finalized = len(final_ids) > 0 and len(final_ids) == len(approved_all) and len(pending_ids) == 0
+    awaiting_final = len(approved_all - final_ids)
     return {
         "approved_2p_teams": len(approved_2p),
         "approved_3p_teams": len(approved_3p),
@@ -333,12 +334,294 @@ def _compute_bucket_counts(records: list[dict[str, Any]]) -> dict[str, Any]:
         "pending_teams": len(pending_ids),
         "rejected_teams": len(rejected_ids),
         "final_accepted_teams": len(final_ids),
+        "awaiting_final_acceptance_teams": awaiting_final,
         "final_acceptance_status": (
             "FINAL ACCEPTED"
             if is_finalized
             else ("PARTIALLY FINALIZED" if len(final_ids) > 0 else "OPEN")
         ),
         "final_accepted_at": latest_final_at,
+    }
+
+
+def _compute_team_request_coverage(db: Session) -> dict[str, dict[str, Any]]:
+    """Compute distinct registered-team request coverage without loading student rows."""
+    from sqlalchemy import select
+
+    team_rows = db.execute(
+        select(
+            Team.id,
+            Team.team_number,
+            Team.team_size,
+            Team.approval_status,
+            Team.is_final_accepted,
+        )
+    ).all()
+    alloc_rows = db.execute(
+        select(FacultyTeamAllocation.team_id, FacultyTeamAllocation.faculty_id)
+    ).all()
+    hist_team_ids = {
+        int(r[0])
+        for r in db.execute(select(FacultySelectionHistory.team_id).distinct()).all()
+    }
+    alloc_map = {int(r[0]): int(r[1]) for r in alloc_rows}
+
+    def _empty(label: str) -> dict[str, Any]:
+        return {
+            "academic_year": label,
+            "total_registered_teams": 0,
+            "requests_submitted_teams": 0,
+            "requests_not_submitted_teams": 0,
+            "active_request_teams": 0,
+            "needs_reselection_teams": 0,
+            "approved_2p_teams": 0,
+            "approved_3p_teams": 0,
+            "approved_4p_teams": 0,
+            "total_approved_teams": 0,
+            "pending_teams": 0,
+            "rejected_teams": 0,
+            "final_accepted_teams": 0,
+            "awaiting_final_acceptance_teams": 0,
+            "request_submission_pct": 0.0,
+            "approval_pct": 0.0,
+        }
+
+    buckets = {
+        "all_years": _empty("All Years"),
+        "second_year": _empty(SECOND_YEAR),
+        "third_year": _empty(THIRD_YEAR),
+    }
+
+    for tid, team_no, team_size, raw_status, is_final in team_rows:
+        tid = int(tid)
+        sz = int(team_size or 0)
+        st = (raw_status or "PENDING").strip().upper()
+        fin = bool(is_final) and st == "APPROVED"
+        yr_label, is_known, _ = resolve_team_academic_year(team_no)
+        target_keys = ["all_years"]
+        if is_known and yr_label == SECOND_YEAR:
+            target_keys.append("second_year")
+        elif is_known and yr_label == THIRD_YEAR:
+            target_keys.append("third_year")
+
+        in_alloc = tid in alloc_map
+        in_hist = tid in hist_team_ids
+        ever_submitted = in_alloc or in_hist
+        is_active_req = in_alloc and st in ("PENDING", "APPROVED")
+
+        for k in target_keys:
+            b = buckets[k]
+            b["total_registered_teams"] += 1
+            if ever_submitted:
+                b["requests_submitted_teams"] += 1
+                if is_active_req:
+                    b["active_request_teams"] += 1
+                else:
+                    b["needs_reselection_teams"] += 1
+            else:
+                b["requests_not_submitted_teams"] += 1
+
+            if in_alloc:
+                if st == "APPROVED":
+                    b["total_approved_teams"] += 1
+                    if sz == 2:
+                        b["approved_2p_teams"] += 1
+                    elif sz == 3:
+                        b["approved_3p_teams"] += 1
+                    elif sz == 4:
+                        b["approved_4p_teams"] += 1
+                    if fin:
+                        b["final_accepted_teams"] += 1
+                    else:
+                        b["awaiting_final_acceptance_teams"] += 1
+                elif st == "PENDING":
+                    b["pending_teams"] += 1
+                elif st == "REJECTED":
+                    b["rejected_teams"] += 1
+
+    for b in buckets.values():
+        tot = b["total_registered_teams"]
+        b["request_submission_pct"] = round((b["requests_submitted_teams"] / tot) * 100, 1) if tot else 0.0
+        b["approval_pct"] = round((b["total_approved_teams"] / tot) * 100, 1) if tot else 0.0
+
+    return buckets
+
+
+def get_faculty_approval_coverage_teams(
+    db: Session,
+    *,
+    bucket: str = "all",
+    academic_year: str | None = None,
+    search: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+) -> dict[str, Any]:
+    """Return read-only paginated team lists for any clickable summary card bucket."""
+    year_filter = _normalize_year_filter(academic_year)
+    bucket_norm = (bucket or "all").strip().lower()
+
+    teams = (
+        db.query(Team)
+        .options(
+            joinedload(Team.leader),
+            selectinload(Team.members),
+            joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
+        )
+        .order_by(Team.team_number.asc())
+        .all()
+    )
+    hist_rows = (
+        db.query(FacultySelectionHistory)
+        .options(joinedload(FacultySelectionHistory.faculty))
+        .order_by(FacultySelectionHistory.created_at.desc(), FacultySelectionHistory.id.desc())
+        .all()
+    )
+    latest_hist_by_team: dict[int, FacultySelectionHistory] = {}
+    for h in hist_rows:
+        latest_hist_by_team.setdefault(h.team_id, h)
+
+    items: list[dict[str, Any]] = []
+    q = (search or "").strip().lower()
+
+    for team in teams:
+        yr = _resolve_year(team)
+        if year_filter and yr != year_filter:
+            continue
+        alloc = team.faculty_allocation
+        latest_hist = latest_hist_by_team.get(team.id)
+        in_alloc = alloc is not None and alloc.faculty is not None
+        ever_submitted = in_alloc or (latest_hist is not None)
+        raw_st = (team.approval_status or "PENDING").strip().upper() if in_alloc else "NOT ALLOCATED"
+        is_final = bool(team.is_final_accepted) and raw_st == "APPROVED"
+        is_active_req = in_alloc and raw_st in ("PENDING", "APPROVED")
+        needs_reselection = ever_submitted and not is_active_req
+        sz = int(team.team_size or 0)
+
+        if bucket_norm in ("submitted", "requests_submitted"):
+            if not ever_submitted:
+                continue
+        elif bucket_norm in ("never_submitted", "requests_not_submitted"):
+            if ever_submitted:
+                continue
+        elif bucket_norm in ("active_request", "active"):
+            if not is_active_req:
+                continue
+        elif bucket_norm in ("needs_reselection", "reselection"):
+            if not needs_reselection:
+                continue
+        elif bucket_norm == "approved":
+            if raw_st != "APPROVED":
+                continue
+        elif bucket_norm == "approved_2p":
+            if raw_st != "APPROVED" or sz != 2:
+                continue
+        elif bucket_norm == "approved_3p":
+            if raw_st != "APPROVED" or sz != 3:
+                continue
+        elif bucket_norm == "approved_4p":
+            if raw_st != "APPROVED" or sz != 4:
+                continue
+        elif bucket_norm == "pending":
+            if raw_st != "PENDING":
+                continue
+        elif bucket_norm == "rejected":
+            if raw_st != "REJECTED":
+                continue
+        elif bucket_norm == "final_accepted":
+            if not is_final:
+                continue
+        elif bucket_norm == "awaiting_final_acceptance":
+            if raw_st != "APPROVED" or is_final:
+                continue
+
+        members_sorted = sorted(team.members or [], key=lambda m: m.member_order)
+        leader = next(
+            (
+                m
+                for m in members_sorted
+                if (team.leader_student_id is not None and m.student_id == team.leader_student_id)
+                or m.is_leader
+            ),
+            members_sorted[0] if members_sorted else None,
+        )
+        fac_name = (
+            alloc.faculty.name
+            if in_alloc
+            else (latest_hist.faculty.name if latest_hist and latest_hist.faculty else None)
+        )
+        if q:
+            hay = " ".join(
+                [
+                    team.team_number,
+                    leader.student_name if leader else "",
+                    leader.registration_number if leader else "",
+                    fac_name or "",
+                    *[m.student_name for m in members_sorted],
+                    *[m.registration_number for m in members_sorted],
+                ]
+            ).lower()
+            if q not in hay:
+                continue
+
+        if not ever_submitted:
+            request_status = "NEVER SUBMITTED"
+        elif needs_reselection:
+            request_status = "NEEDS RESELECTION"
+        else:
+            request_status = "ACTIVE REQUEST"
+
+        submitted_at = (
+            alloc.allocated_at
+            if in_alloc
+            else (latest_hist.created_at if latest_hist else None)
+        )
+        items.append(
+            {
+                "team_id": team.id,
+                "team_number": team.team_number,
+                "academic_year": yr,
+                "team_size": sz,
+                "leader_name": leader.student_name if leader else "",
+                "leader_registration_number": leader.registration_number if leader else "",
+                "members": [
+                    {
+                        "student_name": m.student_name,
+                        "registration_number": m.registration_number,
+                        "section": m.section,
+                        "is_leader": bool(m.is_leader),
+                    }
+                    for m in members_sorted
+                ],
+                "faculty_name": fac_name,
+                "request_status": request_status,
+                "approval_status": _map_status(raw_st, is_final) if in_alloc else (
+                    "REJECTED" if (latest_hist and (latest_hist.approval_status or "").upper() == "REJECTED") else "NOT ALLOCATED"
+                ),
+                "final_acceptance_status": "FINAL ACCEPTED" if is_final else (
+                    "AWAITING FINAL ACCEPTANCE" if raw_st == "APPROVED" else "NOT FINALIZED"
+                ),
+                "request_submitted_at": _format_dt(submitted_at),
+                "rejection_reason": (
+                    team.rejection_reason
+                    if in_alloc and raw_st == "REJECTED"
+                    else (latest_hist.rejection_reason if latest_hist and needs_reselection else None)
+                ),
+            }
+        )
+
+    safe_page = max(1, int(page))
+    safe_size = max(1, min(200, int(page_size)))
+    total = len(items)
+    total_pages = max(1, ceil(total / safe_size))
+    start = (safe_page - 1) * safe_size
+    return {
+        "bucket": bucket_norm,
+        "academic_year": year_filter or "All Years",
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+        "total_pages": total_pages,
+        "items": items[start : start + safe_size],
     }
 
 
@@ -452,6 +735,16 @@ def get_faculty_approval_report_summary(
             }
         )
 
+    coverage_buckets = _compute_team_request_coverage(db)
+    active_cov = (
+        coverage_buckets["second_year"]
+        if year_filter == SECOND_YEAR
+        else (
+            coverage_buckets["third_year"]
+            if year_filter == THIRD_YEAR
+            else coverage_buckets["all_years"]
+        )
+    )
     return {
         "filters": {
             "academic_year": year_filter or "All Years",
@@ -460,6 +753,10 @@ def get_faculty_approval_report_summary(
             "approval_status": approval_status or "ALL",
             "final_acceptance_status": final_acceptance_status or "ALL",
             "search": (search or "").strip(),
+        },
+        "request_coverage": {
+            **coverage_buckets,
+            "active": active_cov,
         },
         "summary": _build_global_summary(faculties, filtered_by_fac, year_filter),
         "second_year_summary": _build_global_summary(faculties, second_year_by_fac, SECOND_YEAR),
