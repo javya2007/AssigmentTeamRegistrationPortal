@@ -87,15 +87,25 @@ export default function TeamMemberDashboardPage() {
   const team = teamData?.team || teamData || {}
   const members = [...(team.members || [])].sort((a, b) => (a.member_order || 0) - (b.member_order || 0))
   const leader = members.find((m) => m.is_leader || m.member_order === 1) || members[0]
-  const titleObj = team.project_title_summary || team.title_summary || null
+  const titleObj =
+    (team.project_title && typeof team.project_title === 'object' ? team.project_title : null) ||
+    team.project_title_summary ||
+    team.title_summary ||
+    null
   const projectTitle =
-    titleObj?.title_text || team.project_title || 'Not submitted by Team Leader yet'
-  const titleStatus =
-    titleObj?.approval_status || titleObj?.status || team.title_approval_status || 'NOT_SUBMITTED'
-  const facultyName =
-    guideInfo?.faculty_name || team.faculty_name || 'Not selected yet'
-  const facultyStatus =
+    (typeof titleObj?.title === 'string' && titleObj.title) ||
+    (typeof titleObj?.title_text === 'string' && titleObj.title_text) ||
+    (typeof team.project_title === 'string' ? team.project_title : '') ||
+    'Not submitted by Team Leader yet'
+  const titleStatus = String(
+    titleObj?.status || titleObj?.approval_status || team.title_approval_status || 'NOT_SUBMITTED'
+  )
+  const facultyName = String(
+    guideInfo?.faculty_name || team.allocated_faculty_name || team.faculty_name || 'Not selected yet'
+  )
+  const facultyStatus = String(
     guideInfo?.approval_status || team.approval_status || 'NOT_SELECTED'
+  )
   const isFinalAccepted = Boolean(team.is_final_accepted || guideInfo?.is_final_accepted)
 
   return (

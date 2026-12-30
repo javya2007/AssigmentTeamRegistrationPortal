@@ -7,6 +7,7 @@ const devProxyTarget = process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:80
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
+    assetsInlineLimit: 0,
     rollupOptions: {
       output: {
         manualChunks: {

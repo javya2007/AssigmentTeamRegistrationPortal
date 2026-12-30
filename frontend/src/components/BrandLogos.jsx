@@ -1,4 +1,6 @@
-export default function BrandLogos({ size = 'md' }) {
+import CollegeLogo from './CollegeLogo'
+
+export default function BrandLogos({ size = 'md', eager = true }) {
   const collegeHeight = size === 'sm' ? 'h-10 sm:h-12' : 'h-12 sm:h-16'
   const deptHeight = size === 'sm' ? 'h-9 sm:h-11' : 'h-11 sm:h-14'
   const containerPad = size === 'sm' ? 'px-3 py-1.5 gap-2.5 rounded-xl' : 'px-3.5 py-2 gap-3 rounded-2xl'
@@ -7,19 +9,7 @@ export default function BrandLogos({ size = 'md' }) {
     <div
       className={`inline-flex shrink-0 items-center bg-white shadow-sm border border-[#00FFFF]/45 ${containerPad}`}
     >
-      <picture>
-        <source srcSet="/images/college-logo.webp" type="image/webp" />
-        <img
-          src="/images/college-logo.jpg"
-          alt="College Logo"
-          width={48}
-          height={48}
-          loading="eager"
-          decoding="async"
-          fetchPriority="high"
-          className={`${collegeHeight} w-auto object-contain`}
-        />
-      </picture>
+      <CollegeLogo eager={eager} className={`${collegeHeight} w-auto`} />
       <span className="h-9 w-px bg-slate-200" aria-hidden="true" />
       <picture>
         <source srcSet="/images/dept-logo.webp" type="image/webp" />
@@ -28,9 +18,9 @@ export default function BrandLogos({ size = 'md' }) {
           alt="Department of CSE Logo"
           width={44}
           height={44}
-          loading="eager"
+          loading={eager ? 'eager' : 'lazy'}
           decoding="async"
-          fetchPriority="high"
+          fetchPriority={eager ? 'high' : 'auto'}
           className={`${deptHeight} w-auto object-contain`}
         />
       </picture>

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import BrandLogos from './BrandLogos'
+import CollegeLogo from './CollegeLogo'
 import Footer from './Footer'
 import { AdminDashboardSkeleton } from './Skeletons'
 
@@ -120,18 +121,10 @@ export default function AdminLayout() {
           {!isCollapsed ? (
             <BrandLogos size="sm" />
           ) : (
-            <picture>
-              <source srcSet="/images/college-logo.webp" type="image/webp" />
-              <img
-                src="/images/college-logo.jpg"
-                alt="College Logo"
-                width={40}
-                height={40}
-                loading="eager"
-                decoding="async"
-                className="h-10 w-auto rounded-lg bg-white p-0.5 object-contain"
-              />
-            </picture>
+            <CollegeLogo
+              eager
+              className="h-10 w-auto rounded-lg bg-white p-0.5"
+            />
           )}
 
           {isMobileDrawer ? (
