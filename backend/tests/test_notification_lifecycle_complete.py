@@ -126,30 +126,28 @@ def test_complete_6_event_notification_lifecycle_with_mocked_sender():
         ])
         db.commit()
 
-        # EVENT 1: Select faculty for 25CSE001 and 24CSE001 -> queues FACULTY_REQUEST_RECEIVED + STUDENT_REQUEST_PENDING
+        # EVENT 1: Select faculty for 25CSE001 and 24CSE001 -> must NOT queue any emails (discontinued)
         select_student_faculty_guide(db, s1, fac1.id, meeting_confirmed=True)
         select_student_faculty_guide(db, s3, fac1.id, meeting_confirmed=True)
-        ev1_logs = db.query(EmailLog).all()
-        assert len(ev1_logs) == 6  # 2 faculty + 4 student emails
+        assert db.query(EmailLog).count() == 0
 
         # EVENT 2: Individual team approval is idempotent and must NOT queue any final acceptance emails
         res_app1 = decide_faculty_team_approval(db, acc1, t25.id, approve=True)
         res_app2 = decide_faculty_team_approval(db, acc1, t25.id, approve=True)
         assert res_app1.ok is True and res_app1.approval_status == "APPROVED"
         assert res_app2.ok is True and res_app2.approval_status == "APPROVED"
-        assert db.query(EmailLog).count() == 6
+        assert db.query(EmailLog).count() == 0
 
         # EVENT 3: Individual team rejection is idempotent and must NOT queue any final rejection emails
         res_rej1 = decide_faculty_team_approval(db, acc1, t24.id, approve=False, rejection_reason="Need different topic")
         res_rej2 = decide_faculty_team_approval(db, acc1, t24.id, approve=False, rejection_reason="Need different topic")
         assert res_rej1.ok is True and res_rej1.approval_status == "REJECTED"
         assert res_rej2.ok is True and res_rej2.approval_status == "REJECTED"
-        assert db.query(EmailLog).count() == 6
+        assert db.query(EmailLog).count() == 0
 
-        # EVENT 4: Student 24CSE001 changes faculty to fac2 -> queues FACULTY_GUIDE_CHANGED (2 students) + FACULTY_REQUEST_RECEIVED (fac2) + REQUEST_WITHDRAWN (fac1)
+        # EVENT 4: Student 24CSE001 changes faculty to fac2 -> must NOT queue any emails
         select_student_faculty_guide(db, s3, fac2.id, meeting_confirmed=True)
-        assert db.query(EmailLog).filter(EmailLog.notification_type == "FACULTY_GUIDE_CHANGED").count() == 2
-        assert db.query(EmailLog).filter(EmailLog.notification_type == "REQUEST_WITHDRAWN").count() == 1
+        assert db.query(EmailLog).count() == 0
 
         # EVENT 5: Final acceptance for fac1 Second Year (25CSE001) -> queues 2 FINAL_STUDENT_ACCEPTANCE + 1 FINAL_FACULTY_ALLOCATION
         # Before final acceptance, fac1 is AVAILABLE
@@ -486,3 +484,32 @@ def test_team_leader_vs_member_role_permissions_and_auth_me():
         finally:
             app.dependency_overrides.pop(get_db, None)
             app.dependency_overrides.pop(get_current_student, None)
+
+
+def test_final_acceptance_only_cancel_obsolete_and_health_probes():
+    from fastapi.testclient import TestClient
+    from app.main import _redact_sensitive_text, app
+    from app.services.email_service import cancel_obsolete_non_final_acceptance_jobs
+
+    assert _redact_sensitive_text("token=abc12345 password=secret dob=01/01/2006") == "token=[REDACTED] password=[REDACTED] dob=[REDACTED]"
+
+    Session = _setup_db()
+    with Session() as db:
+        db.add_all([
+            EmailLog(notification_type="TEAM_REGISTRATION", recipient_role="STUDENT", recipient_name="A", recipient_email="a@rgmcet.edu.in", subject="Reg", status="PENDING"),
+            EmailLog(notification_type="TEAM_REGISTRATION", recipient_role="STUDENT", recipient_name="B", recipient_email="b@rgmcet.edu.in", subject="Reg", status="SENT"),
+            EmailLog(notification_type="FINAL_STUDENT_ACCEPTANCE", recipient_role="STUDENT", recipient_name="C", recipient_email="c@rgmcet.edu.in", subject="Final", status="PENDING"),
+        ])
+        db.commit()
+
+        cancelled = cancel_obsolete_non_final_acceptance_jobs(db)
+        assert cancelled == 1
+        rows = {r.recipient_email: (r.status, r.error_message) for r in db.query(EmailLog).all()}
+        assert rows["a@rgmcet.edu.in"] == ("CANCELLED", "Notification workflow discontinued.")
+        assert rows["b@rgmcet.edu.in"][0] == "SENT"
+        assert rows["c@rgmcet.edu.in"][0] == "PENDING"
+
+    client = TestClient(app)
+    r_live = client.get("/health/live")
+    assert r_live.status_code == 200
+    assert r_live.json()["status"] == "alive"

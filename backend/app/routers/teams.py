@@ -118,13 +118,6 @@ def submit_team_registration(
         )
     client_ip = request.client.host if request.client else None
     team = submit_team(db, student, payload, client_ip=client_ip)
-    try:
-        created_logs = ensure_team_email_logs(db, team)
-        if created_logs:
-            team.email_logs = created_logs
-        dispatch_team_confirmation_emails_background(team.id)
-    except Exception:
-        logger.exception("Failed while initializing email logs for team %s", team.id)
     return serialize_team(team)
 
 
@@ -202,12 +195,4 @@ def submit_faculty_guide_selection(
         payload.faculty_id,
         meeting_confirmed=payload.meeting_confirmed,
     )
-    try:
-        team = get_student_team(db, student.id)
-        if team is not None:
-            dispatch_faculty_allocation_emails_background(
-                team.id, res.selection.faculty_name
-            )
-    except Exception:
-        logger.exception("Failed to enqueue faculty allocation email")
     return res

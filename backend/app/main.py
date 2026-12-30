@@ -1,7 +1,10 @@
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+import json
 import logging
 import os
 from pathlib import Path
+import re
 import time
 import uuid
 
@@ -50,10 +53,39 @@ from app.services.email_service import (
 )
 from app.services.server_management_service import get_portal_availability
 
+_SENSITIVE_LOG_RE = re.compile(
+    r"(?i)(password|token|secret|authorization|cookie|refresh_token|client_secret|database_url|dob|date_of_birth)\s*[=:]\s*([^\s,;]+)"
+)
+
+
+def _redact_sensitive_text(text: str) -> str:
+    return _SENSITIVE_LOG_RE.sub(r"\1=[REDACTED]", text)
+
+
+class _StructuredJsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        msg = _redact_sensitive_text(record.getMessage())
+        payload = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": msg,
+        }
+        for attr in ("request_id", "method", "route", "status", "duration_ms", "role", "latency_tier"):
+            val = getattr(record, attr, None)
+            if val is not None:
+                payload[attr] = val
+        if record.exc_info and record.exc_info[0] is not None:
+            payload["exception_type"] = record.exc_info[0].__name__
+        return json.dumps(payload, default=str)
+
+
 if not logging.getLogger().handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(_StructuredJsonFormatter())
     logging.basicConfig(
         level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        handlers=[_handler],
     )
 
 logger = logging.getLogger(__name__)
@@ -228,13 +260,71 @@ async def request_context_middleware(request: Request, call_next):
             "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
         )
     if response.status_code >= 500:
-        logger.warning(
+        logger.error(
             "HTTP %s [%s] %s %s (%.1fms)",
             response.status_code,
             request_id,
             request.method,
             request.url.path,
             elapsed_ms,
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "route": request.url.path,
+                "status": response.status_code,
+                "duration_ms": round(elapsed_ms, 1),
+            },
+        )
+    elif elapsed_ms >= 3000:
+        logger.warning(
+            "CRITICAL_LATENCY [%s] %s %s -> %s (%.1fms)",
+            request_id,
+            request.method,
+            request.url.path,
+            response.status_code,
+            elapsed_ms,
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "route": request.url.path,
+                "status": response.status_code,
+                "duration_ms": round(elapsed_ms, 1),
+                "latency_tier": "CRITICAL_LATENCY",
+            },
+        )
+    elif elapsed_ms >= 1000:
+        logger.warning(
+            "HIGH_LATENCY [%s] %s %s -> %s (%.1fms)",
+            request_id,
+            request.method,
+            request.url.path,
+            response.status_code,
+            elapsed_ms,
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "route": request.url.path,
+                "status": response.status_code,
+                "duration_ms": round(elapsed_ms, 1),
+                "latency_tier": "HIGH_LATENCY",
+            },
+        )
+    elif elapsed_ms >= 500:
+        logger.warning(
+            "SLOW_REQUEST [%s] %s %s -> %s (%.1fms)",
+            request_id,
+            request.method,
+            request.url.path,
+            response.status_code,
+            elapsed_ms,
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "route": request.url.path,
+                "status": response.status_code,
+                "duration_ms": round(elapsed_ms, 1),
+                "latency_tier": "SLOW_REQUEST",
+            },
         )
     return response
 
@@ -337,6 +427,18 @@ def _build_health_response():
 
 @app.get("/health")
 def root_health_check():
+    return _build_health_response()
+
+
+@app.get("/health/live")
+def health_live():
+    """Lightweight process liveness probe (does not query DB or Gmail API)."""
+    return {"status": "alive"}
+
+
+@app.get("/health/ready")
+def health_ready():
+    """Readiness probe checking PostgreSQL connectivity (independent of Gmail API)."""
     return _build_health_response()
 
 

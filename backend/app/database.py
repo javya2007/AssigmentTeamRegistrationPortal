@@ -130,7 +130,7 @@ def ensure_email_schema(target_engine=None) -> None:
                         )
                     ).scalar()
                     if ck_def is None or any(
-                        s not in ck_def for s in ("SENDING", "ACCEPTED", "DELIVERED")
+                        s not in ck_def for s in ("SENDING", "ACCEPTED", "DELIVERED", "CANCELLED")
                     ):
                         if ck_def is not None:
                             conn.execute(
@@ -141,7 +141,7 @@ def ensure_email_schema(target_engine=None) -> None:
                         conn.execute(
                             text(
                                 "ALTER TABLE email_logs ADD CONSTRAINT ck_email_logs_status "
-                                "CHECK (status IN ('PENDING', 'SENDING', 'ACCEPTED', 'DELIVERED', 'SENT', 'FAILED'))"
+                                "CHECK (status IN ('PENDING', 'SENDING', 'ACCEPTED', 'DELIVERED', 'SENT', 'FAILED', 'CANCELLED'))"
                             )
                         )
 

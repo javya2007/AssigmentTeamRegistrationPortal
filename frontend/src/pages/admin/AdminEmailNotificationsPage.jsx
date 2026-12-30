@@ -377,14 +377,6 @@ export default function AdminEmailNotificationsPage() {
           </button>
           <button
             type="button"
-            onClick={() => loadTemplatePreview('FACULTY_REQUEST_RECEIVED')}
-            className="btn-outline py-2.5 px-4 text-xs sm:text-sm"
-          >
-            <Eye className="h-4 w-4 text-[#010D47]" />
-            Preview Templates
-          </button>
-          <button
-            type="button"
             disabled={reconciling}
             onClick={handleReconcileStatistics}
             className="btn-outline py-2.5 px-4 text-xs sm:text-sm disabled:opacity-50"
@@ -407,27 +399,6 @@ export default function AdminEmailNotificationsPage() {
           >
             <RefreshCw className={`h-4 w-4 text-[#010D47] ${recoveringFinal ? 'animate-spin' : ''}`} />
             {recoveringFinal ? 'Recovering...' : 'Recover Missing Final Acceptance Emails'}
-          </button>
-          <button
-            type="button"
-            disabled={
-              sendingAll ||
-              domainBlocked ||
-              (overview?.eligible_students_count || 0) === 0
-            }
-            onClick={() => {
-              setConfirmSendAllOpen(true)
-              setLoadingPreview(true)
-              api.previewBulkEmails()
-                .then((p) => setBulkPreview(p))
-                .catch(() => setBulkPreview(null))
-                .finally(() => setLoadingPreview(false))
-            }}
-            title={domainBlocked ? domainWarning : undefined}
-            className="btn-secondary py-2.5 px-4 text-xs sm:text-sm disabled:opacity-50"
-          >
-            <Send className="h-4 w-4 text-[#00FFFF]" />
-            {sendingAll ? 'Sending...' : 'Send to All Registered Students'}
           </button>
           <button
             type="button"
@@ -650,15 +621,9 @@ export default function AdminEmailNotificationsPage() {
               }}
               className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs text-[#010D47] bg-white"
             >
-              <option value="">All Notification Types</option>
-              <option value="FACULTY_REQUEST_RECEIVED">Faculty Request Received</option>
-              <option value="STUDENT_REQUEST_PENDING">Student Request Pending</option>
+              <option value="">All Final Acceptance Types</option>
               <option value="FINAL_STUDENT_ACCEPTANCE">Final Student Acceptance</option>
               <option value="FINAL_FACULTY_ALLOCATION">Final Faculty Allocation</option>
-              <option value="FINAL_REJECTION">Final Rejection</option>
-              <option value="FACULTY_GUIDE_CHANGED">Faculty Guide Changed</option>
-              <option value="REQUEST_WITHDRAWN">Request Withdrawn</option>
-              <option value="TEAM_REGISTRATION">Team Registration</option>
             </select>
 
             <select

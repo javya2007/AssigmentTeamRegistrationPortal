@@ -352,7 +352,7 @@ class EmailLog(Base):
     __tablename__ = "email_logs"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('PENDING', 'SENDING', 'ACCEPTED', 'DELIVERED', 'SENT', 'FAILED')",
+            "status IN ('PENDING', 'SENDING', 'ACCEPTED', 'DELIVERED', 'SENT', 'FAILED', 'CANCELLED')",
             name="ck_email_logs_status",
         ),
         Index("ix_email_logs_status_updated_at", "status", "updated_at"),

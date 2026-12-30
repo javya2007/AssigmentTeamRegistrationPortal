@@ -2288,26 +2288,6 @@ def select_student_faculty_guide(
             changed_by=student.registration_number,
         )
     )
-    previous_fac_obj = (
-        db.query(Faculty).filter(Faculty.id == previous_faculty_id).first()
-        if previous_faculty_id and previous_faculty_id != fac.id
-        else None
-    )
-    queued_jobs = []
-    try:
-        from app.services.email_service import enqueue_faculty_request_notifications
-
-        queued_jobs = enqueue_faculty_request_notifications(
-            db,
-            team=locked_team,
-            faculty=fac,
-            academic_year="Second Year" if academic_year == "II Year" else "Third Year",
-            previous_faculty=previous_fac_obj,
-            submitted_at=now,
-        )
-    except Exception:
-        pass
-
     try:
         db.commit()
     except IntegrityError as exc:
@@ -2319,22 +2299,6 @@ def select_student_faculty_guide(
 
     db.refresh(alloc)
     _invalidate_faculty_caches()
-    if queued_jobs:
-        try:
-            from app.services.email_service import (
-                AUTO_EVENT_NOTIFICATION_TYPES,
-                _trigger_background_email_queue,
-            )
-
-            _trigger_background_email_queue(
-                notification_types=AUTO_EVENT_NOTIFICATION_TYPES
-            )
-        except Exception:
-            import logging
-
-            logging.getLogger(__name__).exception(
-                "Failed to trigger background email queue after faculty selection"
-            )
 
     return StudentFacultyGuideSelectResponse(
         ok=True,

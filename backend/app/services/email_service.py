@@ -38,16 +38,8 @@ settings = get_settings()
 
 EMAIL_SUBJECT = "Assignment Team Members"
 AUTO_EVENT_NOTIFICATION_TYPES = (
-    "FACULTY_REQUEST_RECEIVED",
-    "STUDENT_REQUEST_PENDING",
-    "FACULTY_GUIDE_CHANGED",
-    "REQUEST_WITHDRAWN",
     "FINAL_STUDENT_ACCEPTANCE",
     "FINAL_FACULTY_ALLOCATION",
-    "FINAL_REJECTION",
-    "TEAM_APPROVAL",
-    "TITLE_REVIEW",
-    "TEAM_INVITATION",
 )
 _EMAIL_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="email-worker")
 RESEND_API_ENDPOINT = "https://api.resend.com/emails"
@@ -3249,45 +3241,29 @@ def enqueue_final_acceptance_notifications(
         if job is not None:
             queued.append(job)
 
-    for team in rejected_teams:
-        alloc_ver = int(getattr(team, "allocation_version", 1) or 1)
-        yr_label = year_resolver(team) if year_resolver else "All Years"
-        for member in sorted(team.members, key=lambda m: m.member_order):
-            addr = _resolve_member_email(member)
-            if not VALID_EMAIL_RE.match(addr):
-                continue
-            subj, txt, htm = build_final_rejection_email(
-                recipient_name=member.student_name,
-                team_number=team.team_number,
-                academic_year=yr_label,
-                team_size=team.team_size,
-                faculty_name=faculty.name,
-                rejection_reason=getattr(team, "rejection_reason", None),
-                is_faculty=False,
-            )
-            job = _enqueue_outbox_job(
-                db,
-                idempotency_key=f"FINAL_REJECTION:team:{team.id}:ver:{alloc_ver}:member:{member.id}",
-                notification_type="FINAL_REJECTION",
-                recipient_role="STUDENT",
-                recipient_name=member.student_name,
-                recipient_email=addr,
-                subject=subj,
-                text_body=txt,
-                html_body=htm,
-                team_id=team.id,
-                team_member_id=member.id,
-                student_id=member.student_id,
-                faculty_id=faculty.id,
-                academic_year=yr_label,
-                team_size=team.team_size,
-                event_id=event_id,
-                approval_decision="REJECTED",
-            )
-            if job is not None:
-                queued.append(job)
-
     return queued
+
+
+def cancel_obsolete_non_final_acceptance_jobs(db: Session) -> int:
+    """Mark pending/queued/processing non-final-acceptance jobs as CANCELLED without deleting history."""
+    updated = (
+        db.query(EmailLog)
+        .filter(
+            EmailLog.notification_type.notin_(AUTO_EVENT_NOTIFICATION_TYPES),
+            EmailLog.status.in_(("PENDING", "QUEUED", "SENDING", "PROCESSING", "RETRY_SCHEDULED")),
+        )
+        .update(
+            {
+                EmailLog.status: "CANCELLED",
+                EmailLog.error_message: "Notification workflow discontinued.",
+                EmailLog.next_retry_at: None,
+            },
+            synchronize_session=False,
+        )
+    )
+    if updated:
+        db.commit()
+    return int(updated or 0)
 
 
 def _collect_final_acceptance_groups(db: Session) -> tuple[list[Team], dict[tuple[int, str], tuple[object, list[Team]]]]:

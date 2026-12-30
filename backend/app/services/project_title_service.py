@@ -283,18 +283,6 @@ def review_faculty_project_title(
     db.commit()
     cache_delete("admin:stats:v2", "faculty:dashboard:v1")
 
-    try:
-        dispatch_project_title_review_emails_background(
-            team.id,
-            faculty_account.faculty_name,
-            latest.title,
-            latest.status,
-            latest.rejection_reason,
-            latest.faculty_suggestions,
-        )
-    except Exception:
-        pass
-
     refreshed = (
         db.query(ProjectTitleSubmission)
         .options(joinedload(ProjectTitleSubmission.reviewed_by_faculty))
