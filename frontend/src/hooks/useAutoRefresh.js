@@ -26,8 +26,10 @@ export function useAutoRefresh(refreshFn, { intervalMs = 10000, enabled = true }
     const scheduleNext = () => {
       if (unmounted) return
       const backoffFactor = Math.min(4, 2 ** errorStreakRef.current)
-      const delay = Math.min(60000, intervalMs * (errorStreakRef.current > 0 ? backoffFactor : 1))
-      timerId = setTimeout(run, delay)
+      const baseDelay = Math.min(60000, intervalMs * (errorStreakRef.current > 0 ? backoffFactor : 1))
+      // Add +/- 15% jitter to prevent synchronized thundering-herd polling spikes
+      const jitteredDelay = Math.round(baseDelay * (0.85 + Math.random() * 0.3))
+      timerId = setTimeout(run, jitteredDelay)
     }
 
     const run = async () => {
