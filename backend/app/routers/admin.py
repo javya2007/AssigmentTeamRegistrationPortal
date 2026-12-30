@@ -1928,6 +1928,138 @@ def admin_test_resend_email(
     return ResendTestResponse(**result)
 
 
+# ---------------------------------------------------------------------------
+# Read-only Faculty-wise Approval Report (Admin-only, non-disruptive)
+# Declared before /reports/{report_name} so FastAPI matches static routes first.
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/reports/faculty-approvals",
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_get_faculty_approval_report(
+    academic_year: str | None = Query(default=None),
+    faculty_id: int | None = Query(default=None),
+    team_size: int | None = Query(default=None),
+    approval_status: str | None = Query(default=None),
+    final_acceptance_status: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    from app.services.faculty_approval_report_service import (
+        get_faculty_approval_report_summary,
+    )
+
+    return get_faculty_approval_report_summary(
+        db,
+        academic_year=academic_year,
+        faculty_id=faculty_id,
+        team_size=team_size,
+        approval_status=approval_status,
+        final_acceptance_status=final_acceptance_status,
+        search=search,
+    )
+
+
+@router.get(
+    "/reports/faculty-approvals/export",
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_reports",
+                settings.RATE_LIMIT_ADMIN_REPORTS_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_export_faculty_approval_report(
+    academic_year: str | None = Query(default=None),
+    faculty_id: int | None = Query(default=None),
+    team_size: int | None = Query(default=None),
+    approval_status: str | None = Query(default=None),
+    final_acceptance_status: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    from app.services.faculty_approval_report_service import (
+        build_faculty_approval_report_excel,
+    )
+
+    payload = build_faculty_approval_report_excel(
+        db,
+        academic_year=academic_year,
+        faculty_id=faculty_id,
+        team_size=team_size,
+        approval_status=approval_status,
+        final_acceptance_status=final_acceptance_status,
+        search=search,
+    )
+    return Response(
+        content=payload,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="Faculty_Approval_Report.xlsx"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get(
+    "/reports/faculty-approvals/{faculty_id}",
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_get_faculty_approval_report_detail(
+    faculty_id: int,
+    academic_year: str | None = Query(default=None),
+    team_size: int | None = Query(default=None),
+    approval_status: str | None = Query(default=None),
+    final_acceptance_status: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    from app.services.faculty_approval_report_service import (
+        get_faculty_approval_report_detail,
+    )
+
+    return get_faculty_approval_report_detail(
+        db,
+        faculty_id,
+        academic_year=academic_year,
+        team_size=team_size,
+        approval_status=approval_status,
+        final_acceptance_status=final_acceptance_status,
+        search=search,
+        page=page,
+        page_size=page_size,
+    )
+
+
 @router.get(
     "/reports/all/zip",
     dependencies=[

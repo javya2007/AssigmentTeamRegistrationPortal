@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import {
@@ -36,11 +36,16 @@ import {
   normalizeName,
 } from '../../services/validation'
 
+const FacultyApprovalReportSection = lazy(() =>
+  import('../../components/admin/FacultyApprovalReportSection')
+)
+
 const TABS = [
   { key: 'dashboard', label: 'Faculty Dashboard', icon: Layers },
   { key: 'master', label: 'Faculty Master List', icon: GraduationCap },
   { key: 'allocations', label: 'Team Allocation', icon: ArrowRightLeft },
   { key: 'unallocated', label: 'Unallocated Teams', icon: Users },
+  { key: 'approval_report', label: 'Faculty Approval Report', icon: FileText },
   { key: 'reports', label: 'Faculty-wise Reports', icon: FileSpreadsheet },
   { key: 'accounts', label: 'Portal Accounts', icon: KeyRound },
 ]
@@ -1973,6 +1978,19 @@ export default function AdminFacultyPage() {
             )}
           </div>
         </div>
+      )}
+
+      {/* SECTION: FACULTY APPROVAL REPORT (LAZY-LOADED, READ-ONLY) */}
+      {activeTab === 'approval_report' && (
+        <Suspense
+          fallback={
+            <div className="portal-card p-6 text-center text-xs text-slate-500">
+              Loading Faculty Approval Report...
+            </div>
+          }
+        >
+          <FacultyApprovalReportSection />
+        </Suspense>
       )}
 
       {/* SECTION 6: FACULTY-WISE REPORTS (EXCEL & PDF) */}

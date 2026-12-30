@@ -925,6 +925,43 @@ export const api = {
       body: formData,
     }),
   getFacultyVisitPhotoPath: (visitId) => `/api/faculty/visits/${visitId}/photo`,
+  getFacultyApprovalReport: (filters = {}, options = {}) => {
+    const params = new URLSearchParams()
+    if (filters.academic_year) params.set('academic_year', filters.academic_year)
+    if (filters.faculty_id) params.set('faculty_id', String(filters.faculty_id))
+    if (filters.team_size) params.set('team_size', String(filters.team_size))
+    if (filters.approval_status) params.set('approval_status', filters.approval_status)
+    if (filters.final_acceptance_status) params.set('final_acceptance_status', filters.final_acceptance_status)
+    if (filters.search) params.set('search', filters.search)
+    const qs = params.toString()
+    return request(`/api/admin/reports/faculty-approvals${qs ? `?${qs}` : ''}`, options)
+  },
+  getFacultyApprovalReportDetail: (facultyId, filters = {}, options = {}) => {
+    const params = new URLSearchParams()
+    if (filters.academic_year) params.set('academic_year', filters.academic_year)
+    if (filters.team_size) params.set('team_size', String(filters.team_size))
+    if (filters.approval_status) params.set('approval_status', filters.approval_status)
+    if (filters.final_acceptance_status) params.set('final_acceptance_status', filters.final_acceptance_status)
+    if (filters.search) params.set('search', filters.search)
+    if (filters.page) params.set('page', String(filters.page))
+    if (filters.page_size) params.set('page_size', String(filters.page_size))
+    const qs = params.toString()
+    return request(`/api/admin/reports/faculty-approvals/${facultyId}${qs ? `?${qs}` : ''}`, options)
+  },
+  downloadFacultyApprovalReportExcel: (filters = {}) => {
+    const params = new URLSearchParams()
+    if (filters.academic_year) params.set('academic_year', filters.academic_year)
+    if (filters.faculty_id) params.set('faculty_id', String(filters.faculty_id))
+    if (filters.team_size) params.set('team_size', String(filters.team_size))
+    if (filters.approval_status) params.set('approval_status', filters.approval_status)
+    if (filters.final_acceptance_status) params.set('final_acceptance_status', filters.final_acceptance_status)
+    if (filters.search) params.set('search', filters.search)
+    const qs = params.toString()
+    return downloadFile(
+      `/api/admin/reports/faculty-approvals/export${qs ? `?${qs}` : ''}`,
+      'Faculty_Approval_Report.xlsx'
+    )
+  },
   getAdminTeamApprovals: ({
     faculty_id = '',
     academic_year = '',
