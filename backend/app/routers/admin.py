@@ -48,6 +48,7 @@ from app.schemas import (
     EmailConfigStatusResponse,
     EmailConfigUpdateRequest,
     EmailLogItem,
+    EmailReconciliationReportResponse,
     FinalAcceptanceRecoveryPreviewResponse,
     FinalAcceptanceRecoveryResponse,
     ResendTestRequest,
@@ -66,11 +67,13 @@ from app.schemas import (
 from app.security import hash_secret
 from app.services.batch_student_import_service import process_batch_student_import
 from app.services.email_service import (
+    compute_email_coverage_stats,
     get_email_config_status,
     get_email_queue_state,
     pause_email_queue,
     preview_bulk_student_emails,
     preview_missing_final_acceptance_emails,
+    reconcile_email_statistics,
     recover_missing_final_acceptance_emails,
     resend_single_email_log,
     resume_email_queue,
@@ -1466,64 +1469,13 @@ def list_email_logs(
             .all()
         )
 
-        agg = db.query(
-            func.count(EmailLog.id),
-            func.coalesce(
-                func.sum(
-                    case(
-                        (EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")), 1),
-                        else_=0,
-                    )
-                ),
-                0,
-            ),
-            func.coalesce(func.sum(case((EmailLog.status == "ACCEPTED", 1), else_=0)), 0),
-            func.coalesce(func.sum(case((EmailLog.status == "DELIVERED", 1), else_=0)), 0),
-            func.coalesce(
-                func.sum(
-                    case((EmailLog.last_webhook_event_type == "email.bounced", 1), else_=0)
-                ),
-                0,
-            ),
-            func.coalesce(
-                func.sum(
-                    case((EmailLog.last_webhook_event_type == "email.complained", 1), else_=0)
-                ),
-                0,
-            ),
-            func.coalesce(
-                func.sum(case((EmailLog.attempts > 1, EmailLog.attempts - 1), else_=0)),
-                0,
-            ),
-            func.coalesce(func.sum(case((EmailLog.status == "FAILED", 1), else_=0)), 0),
-            func.coalesce(
-                func.sum(case((EmailLog.status.in_(("PENDING", "SENDING")), 1), else_=0)), 0
-            ),
-            func.max(
-                case(
-                    (EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")), EmailLog.sent_at),
-                    else_=None,
-                )
-            ),
-        ).one()
-
         cfg = get_email_config_status(db)
-        bulk_stats = preview_bulk_student_emails(db)
+        cov_stats = compute_email_coverage_stats(
+            db,
+            notification_type=notification_type,
+            academic_year=academic_year,
+        )
         queue_state = get_email_queue_state()
-        sending_count = int(
-            db.query(func.count(EmailLog.id))
-            .filter(EmailLog.status == "SENDING")
-            .scalar()
-            or 0
-        )
-        total_teams_count = int(db.query(func.count(Team.id)).scalar() or 0)
-        teams_notified_count = int(
-            db.query(func.count(func.distinct(EmailLog.team_id)))
-            .filter(EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")))
-            .scalar()
-            or 0
-        )
-        eligible_students_count = bulk_stats["valid_email_addresses"]
     except SQLAlchemyError as exc:
         logging.getLogger(__name__).exception(
             "Database error in GET /api/admin/emails (page=%s, page_size=%s)",
@@ -1537,27 +1489,42 @@ def list_email_logs(
         ) from exc
 
     return AdminEmailOverviewResponse(
-        total_emails=int(agg[0] or 0),
-        eligible_students_count=int(eligible_students_count),
-        sent_count=int(agg[1] or 0),
-        accepted_count=int(agg[2] or 0),
-        delivered_count=int(agg[3] or 0),
-        bounced_count=int(agg[4] or 0),
-        complained_count=int(agg[5] or 0),
-        retry_count=int(agg[6] or 0),
-        failed_count=int(agg[7] or 0),
-        pending_count=int(agg[8] or 0),
-        sending_count=sending_count,
-        total_registered_students=bulk_stats["total_registered_students"],
-        valid_email_addresses=bulk_stats["valid_email_addresses"],
-        missing_email_addresses=bulk_stats["missing_addresses"],
+        total_emails=cov_stats["total_emails"],
+        eligible_students_count=cov_stats["eligible_students_count"],
+        sent_count=cov_stats["student_notified_count"],
+        accepted_count=cov_stats["gmail_accepted_count"],
+        delivered_count=0,
+        bounced_count=cov_stats["bounced_count"],
+        complained_count=cov_stats["complained_count"],
+        retry_count=cov_stats["retry_count"],
+        failed_count=cov_stats["failed_count"],
+        pending_count=cov_stats["pending_count"],
+        sending_count=cov_stats["processing_count"],
+        total_registered_students=cov_stats["total_registered_students"],
+        valid_email_addresses=cov_stats["valid_email_addresses"],
+        missing_email_addresses=cov_stats["missing_email_addresses"],
         invalid_email_addresses=0,
-        duplicate_addresses=bulk_stats["duplicate_addresses"],
-        remaining_count=bulk_stats["eligible_recipients"],
-        total_teams=total_teams_count,
-        teams_notified_count=teams_notified_count,
-        fully_notified_teams=bulk_stats["fully_notified_teams"],
-        partially_notified_teams=bulk_stats["partially_notified_teams"],
+        duplicate_addresses=cov_stats["duplicate_addresses"],
+        remaining_count=cov_stats["remaining_count"],
+        total_teams=cov_stats["total_teams"],
+        teams_notified_count=cov_stats["teams_notified_count"],
+        fully_notified_teams=cov_stats["fully_notified_teams"],
+        partially_notified_teams=cov_stats["partially_notified_teams"],
+        not_notified_teams=cov_stats["not_notified_teams"],
+        coverage_event=cov_stats["coverage_event"],
+        coverage_academic_year=cov_stats["coverage_academic_year"],
+        student_notified_count=cov_stats["student_notified_count"],
+        student_coverage_pct=cov_stats["student_coverage_pct"],
+        eligible_faculty_count=cov_stats["eligible_faculty_count"],
+        faculty_notified_count=cov_stats["faculty_notified_count"],
+        faculty_remaining_count=cov_stats["faculty_remaining_count"],
+        faculty_coverage_pct=cov_stats["faculty_coverage_pct"],
+        queued_count=cov_stats["queued_count"],
+        processing_count=cov_stats["processing_count"],
+        retry_scheduled_count=cov_stats["retry_scheduled_count"],
+        cancelled_count=cov_stats["cancelled_count"],
+        unknown_outcome_count=cov_stats["unknown_outcome_count"],
+        gmail_accepted_count=cov_stats["gmail_accepted_count"],
         paused_due_to_quota=queue_state["paused_due_to_quota"],
         quota_pause_reason=queue_state["quota_pause_reason"],
         total=total,
@@ -1572,7 +1539,7 @@ def list_email_logs(
         reply_to_email=cfg["reply_to_email"],
         domain_verification_warning=cfg.get("domain_verification_warning"),
         primary_provider=cfg.get("primary_provider", "GMAIL_API"),
-        last_successful_at=agg[9],
+        last_successful_at=cov_stats["last_successful_at"],
         logs=[
             EmailLogItem(
                 id=l.id,
@@ -1866,6 +1833,20 @@ def execute_recover_final_acceptance_emails(
     result = recover_missing_final_acceptance_emails(db)
     cache_delete(ADMIN_STATS_CACHE_KEY)
     return FinalAcceptanceRecoveryResponse(**result)
+
+
+@router.post(
+    "/emails/reconcile",
+    response_model=EmailReconciliationReportResponse,
+    dependencies=[Depends(rate_limit("admin_email_config", 15, 60))],
+)
+def reconcile_admin_email_statistics(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    result = reconcile_email_statistics(db)
+    cache_delete(ADMIN_STATS_CACHE_KEY)
+    return EmailReconciliationReportResponse(**result)
 
 
 @router.post(

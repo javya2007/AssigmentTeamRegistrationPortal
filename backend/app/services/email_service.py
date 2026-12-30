@@ -2231,6 +2231,8 @@ def process_pending_email_queue(
     notification_types: tuple[str, ...] | list[str] | None = None,
 ) -> dict:
     """Process due PENDING email jobs from PostgreSQL with controlled concurrency and exponential backoff."""
+    if send_fn is None:
+        recover_stale_email_jobs()
     db = SessionLocal()
     sent_count = 0
     failed_count = 0
@@ -2851,6 +2853,302 @@ def recover_missing_final_acceptance_emails(db: Session) -> dict:
     }
 
 
+def _team_matches_academic_year(team_number: str | None, academic_year: str | None) -> bool:
+    if not academic_year or not academic_year.strip():
+        return True
+    yr = academic_year.strip().lower()
+    tn = (team_number or "").strip().upper()
+    if "second" in yr or "25cse" in yr or yr == "ii year":
+        return tn.startswith("25CSE")
+    if "third" in yr or "24cse" in yr or yr == "iii year":
+        return tn.startswith("24CSE")
+    return True
+
+
+def compute_email_coverage_stats(
+    db: Session,
+    *,
+    notification_type: str | None = None,
+    academic_year: str | None = None,
+) -> dict:
+    """Compute event-scoped, year-scoped student/faculty/team coverage and mutually exclusive job counts."""
+    from sqlalchemy import func
+    from app.models import Faculty
+
+    coverage_event = (notification_type or "").strip().upper() or "TEAM_REGISTRATION"
+    yr_filter = (academic_year or "").strip() or None
+
+    # 1. Eligible teams & members in academic year scope (primary identity: student_id or member.id)
+    members = (
+        db.query(TeamMember, Team.team_number)
+        .join(Team, Team.id == TeamMember.team_id)
+        .options(joinedload(TeamMember.student))
+        .filter(Team.team_size.in_((2, 3, 4)))
+        .all()
+    )
+
+    eligible_student_keys: set[tuple[str, int]] = set()
+    team_member_keys: dict[int, list[tuple[str, int]]] = {}
+    team_numbers_in_scope: set[int] = set()
+    valid_addr_set: set[str] = set()
+    duplicate_addresses = 0
+    missing_addresses = 0
+    total_registered_students = 0
+
+    for m, tnum in members:
+        if not _team_matches_academic_year(tnum, yr_filter):
+            continue
+        total_registered_students += 1
+        team_numbers_in_scope.add(m.team_id)
+        addr = _resolve_member_email(m)
+        if not addr or not VALID_EMAIL_RE.match(addr):
+            missing_addresses += 1
+            continue
+        if addr in valid_addr_set:
+            duplicate_addresses += 1
+        else:
+            valid_addr_set.add(addr)
+        ident = ("S", int(m.student_id)) if m.student_id is not None else ("M", int(m.id))
+        eligible_student_keys.add(ident)
+        team_member_keys.setdefault(m.team_id, []).append(ident)
+
+    # 2. Successful student notifications for the selected coverage_event ONLY
+    sent_student_q = db.query(
+        EmailLog.student_id,
+        EmailLog.team_member_id,
+        EmailLog.recipient_email,
+        Team.team_number,
+    ).outerjoin(Team, Team.id == EmailLog.team_id).filter(
+        EmailLog.notification_type == coverage_event,
+        EmailLog.recipient_role == "STUDENT",
+        EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")),
+    )
+    notified_student_keys: set[tuple[str, int]] = set()
+    # Map email -> member keys only for legacy logs missing student_id/team_member_id
+    email_to_idents: dict[str, list[tuple[str, int]]] = {}
+    for m, tnum in members:
+        if not _team_matches_academic_year(tnum, yr_filter):
+            continue
+        addr = _resolve_member_email(m)
+        if addr and VALID_EMAIL_RE.match(addr):
+            ident = ("S", int(m.student_id)) if m.student_id is not None else ("M", int(m.id))
+            email_to_idents.setdefault(addr, []).append(ident)
+
+    for sid, tmid, remail, tnum in sent_student_q.all():
+        if tnum and not _team_matches_academic_year(tnum, yr_filter):
+            continue
+        if sid is not None:
+            ident = ("S", int(sid))
+            if ident in eligible_student_keys:
+                notified_student_keys.add(ident)
+        elif tmid is not None:
+            ident = ("M", int(tmid))
+            if ident in eligible_student_keys:
+                notified_student_keys.add(ident)
+        elif remail:
+            for ident in email_to_idents.get(remail.strip().lower(), []):
+                if ident in eligible_student_keys:
+                    notified_student_keys.add(ident)
+
+    eligible_students = len(eligible_student_keys)
+    student_notified = min(eligible_students, len(notified_student_keys))
+    student_remaining = max(0, eligible_students - student_notified)
+    student_cov_pct = round((student_notified / eligible_students) * 100.0, 1) if eligible_students > 0 else 0.0
+
+    # 3. Team notification coverage (strictly summing to total_eligible_teams)
+    fully_notified_teams = 0
+    partially_notified_teams = 0
+    not_notified_teams = 0
+    for tid in team_numbers_in_scope:
+        m_idents = team_member_keys.get(tid, [])
+        if not m_idents:
+            not_notified_teams += 1
+            continue
+        notified_in_team = sum(1 for ident in set(m_idents) if ident in notified_student_keys)
+        unique_in_team = len(set(m_idents))
+        if notified_in_team >= unique_in_team:
+            fully_notified_teams += 1
+        elif notified_in_team > 0:
+            partially_notified_teams += 1
+        else:
+            not_notified_teams += 1
+    total_eligible_teams = len(team_numbers_in_scope)
+
+    # 4. Separate Faculty coverage
+    active_faculties = db.query(Faculty).filter(Faculty.status == "Active").all()
+    eligible_fac_ids = {
+        f.id for f in active_faculties if f.email and VALID_EMAIL_RE.match(f.email.strip().lower())
+    }
+    fac_event_filter = (
+        (coverage_event,)
+        if coverage_event in ("FACULTY_REQUEST_RECEIVED", "FINAL_FACULTY_ALLOCATION", "REQUEST_WITHDRAWN")
+        else ("FACULTY_REQUEST_RECEIVED", "FINAL_FACULTY_ALLOCATION")
+    )
+    notified_fac_ids = {
+        int(r[0])
+        for r in db.query(EmailLog.faculty_id)
+        .filter(
+            EmailLog.recipient_role == "FACULTY",
+            EmailLog.faculty_id.isnot(None),
+            EmailLog.notification_type.in_(fac_event_filter),
+            EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")),
+        )
+        .distinct()
+        .all()
+        if r[0] is not None and int(r[0]) in eligible_fac_ids
+    }
+    eligible_faculty_count = len(eligible_fac_ids)
+    faculty_notified_count = len(notified_fac_ids)
+    faculty_remaining_count = max(0, eligible_faculty_count - faculty_notified_count)
+    faculty_cov_pct = round((faculty_notified_count / eligible_faculty_count) * 100.0, 1) if eligible_faculty_count > 0 else 0.0
+
+    # 5. Mutually exclusive EmailLog job state counts (filtered by event/year if selected)
+    state_q = db.query(EmailLog)
+    if notification_type and notification_type.strip():
+        state_q = state_q.filter(EmailLog.notification_type == coverage_event)
+    if yr_filter:
+        state_q = state_q.filter(EmailLog.academic_year.ilike(f"%{yr_filter}%"))
+
+    rows_state = state_q.with_entities(
+        EmailLog.status,
+        EmailLog.next_retry_at,
+        EmailLog.attempts,
+        EmailLog.sent_at,
+        EmailLog.last_webhook_event_type,
+    ).all()
+
+    total_jobs = len(rows_state)
+    gmail_accepted = 0
+    legacy_accepted = 0
+    queued = 0
+    processing = 0
+    retry_scheduled = 0
+    failed = 0
+    cancelled = 0
+    unknown_outcome = 0
+    bounced = 0
+    complained = 0
+    retry_attempts = 0
+    last_successful_at = None
+
+    for st, next_retry, att, s_at, wb_type in rows_state:
+        st_u = (st or "").upper()
+        if (att or 0) > 1:
+            retry_attempts += int(att) - 1
+        if wb_type == "email.bounced":
+            bounced += 1
+        elif wb_type == "email.complained":
+            complained += 1
+
+        if st_u in ("SENT", "ACCEPTED", "DELIVERED"):
+            gmail_accepted += 1
+            if st_u == "ACCEPTED":
+                legacy_accepted += 1
+            if s_at and (last_successful_at is None or s_at > last_successful_at):
+                last_successful_at = s_at
+        elif st_u in ("PENDING", "QUEUED"):
+            if next_retry is not None:
+                retry_scheduled += 1
+            else:
+                queued += 1
+        elif st_u in ("SENDING", "PROCESSING"):
+            processing += 1
+        elif st_u == "RETRY_SCHEDULED":
+            retry_scheduled += 1
+        elif st_u == "FAILED":
+            failed += 1
+        elif st_u == "CANCELLED":
+            cancelled += 1
+        elif st_u == "UNKNOWN_OUTCOME":
+            unknown_outcome += 1
+
+    return {
+        "coverage_event": coverage_event,
+        "coverage_academic_year": yr_filter,
+        "total_emails": total_jobs,
+        "eligible_students_count": eligible_students,
+        "total_registered_students": total_registered_students,
+        "valid_email_addresses": eligible_students,
+        "missing_email_addresses": missing_addresses,
+        "duplicate_addresses": duplicate_addresses,
+        "student_notified_count": student_notified,
+        "remaining_count": student_remaining,
+        "student_coverage_pct": student_cov_pct,
+        "total_teams": total_eligible_teams,
+        "teams_notified_count": fully_notified_teams + partially_notified_teams,
+        "fully_notified_teams": fully_notified_teams,
+        "partially_notified_teams": partially_notified_teams,
+        "not_notified_teams": not_notified_teams,
+        "eligible_faculty_count": eligible_faculty_count,
+        "faculty_notified_count": faculty_notified_count,
+        "faculty_remaining_count": faculty_remaining_count,
+        "faculty_coverage_pct": faculty_cov_pct,
+        "gmail_accepted_count": gmail_accepted,
+        "sent_count": student_notified,
+        "accepted_count": gmail_accepted,
+        "delivered_count": 0,
+        "queued_count": queued,
+        "processing_count": processing,
+        "sending_count": processing,
+        "retry_scheduled_count": retry_scheduled,
+        "pending_count": queued + processing + retry_scheduled,
+        "failed_count": failed,
+        "cancelled_count": cancelled,
+        "unknown_outcome_count": unknown_outcome,
+        "bounced_count": bounced,
+        "complained_count": complained,
+        "retry_count": retry_attempts,
+        "legacy_accepted_status_count": legacy_accepted,
+        "last_successful_at": last_successful_at,
+    }
+
+
+def reconcile_email_statistics(db: Session) -> dict:
+    """Reconcile PostgreSQL email job states, recover stale SENDING leases, and report discrepancies without sending."""
+    stale_recovered = recover_stale_email_jobs()
+    stats = compute_email_coverage_stats(db)
+    missing_fa = preview_missing_final_acceptance_emails(db)
+
+    from sqlalchemy import func
+    dup_logical = int(
+        db.query(func.count())
+        .select_from(
+            db.query(EmailLog.idempotency_key)
+            .filter(EmailLog.idempotency_key.isnot(None))
+            .group_by(EmailLog.idempotency_key)
+            .having(func.count(EmailLog.id) > 1)
+            .subquery()
+        )
+        .scalar()
+        or 0
+    )
+
+    return {
+        "ok": True,
+        "stale_sending_recovered": stale_recovered,
+        "total_email_jobs": stats["total_emails"],
+        "gmail_accepted_jobs": stats["gmail_accepted_count"],
+        "queued_jobs": stats["queued_count"],
+        "processing_jobs": stats["processing_count"],
+        "retry_scheduled_jobs": stats["retry_scheduled_count"],
+        "failed_jobs": stats["failed_count"],
+        "duplicate_logical_jobs": dup_logical,
+        "legacy_accepted_status_count": stats["legacy_accepted_status_count"],
+        "missing_final_acceptance_students": missing_fa["missing_student_emails_count"],
+        "missing_final_acceptance_faculty": missing_fa["missing_faculty_emails_count"],
+        "eligible_students_total": stats["eligible_students_count"],
+        "team_reg_notified_students": stats["student_notified_count"],
+        "team_reg_remaining_students": stats["remaining_count"],
+        "message": (
+            f"Reconciled {stats['total_emails']} email jobs: recovered {stale_recovered} stale SENDING lease(s), "
+            f"{stats['gmail_accepted_count']} Gmail Accepted, {stats['queued_count']} Queued, "
+            f"{stats['processing_count']} Processing, {stats['failed_count']} Failed. "
+            f"Student coverage (Team Registration): {stats['student_notified_count']}/{stats['eligible_students_count']} "
+            f"({stats['student_coverage_pct']}%)."
+        ),
+    }
+
+
 def enqueue_final_acceptance_notifications(
     db: Session,
     *,
@@ -3143,5 +3441,301 @@ def recover_missing_final_acceptance_emails(db: Session) -> dict:
         "message": (
             f"Queued {newly_created_student} missing student and {newly_created_faculty} missing faculty "
             f"final acceptance email(s); dispatching {newly_created_student + newly_created_faculty + preview['pending_existing_count']} pending job(s) in background."
+        ),
+    }
+
+
+def _team_matches_academic_year(team_number: str | None, academic_year: str | None) -> bool:
+    if not academic_year or not academic_year.strip():
+        return True
+    yr = academic_year.strip().lower()
+    tn = (team_number or "").strip().upper()
+    if "second" in yr or "25cse" in yr or yr == "ii year":
+        return tn.startswith("25CSE")
+    if "third" in yr or "24cse" in yr or yr == "iii year":
+        return tn.startswith("24CSE")
+    return True
+
+
+def compute_email_coverage_stats(
+    db: Session,
+    *,
+    notification_type: str | None = None,
+    academic_year: str | None = None,
+) -> dict:
+    """Compute event-scoped, year-scoped student/faculty/team coverage and mutually exclusive job counts."""
+    from sqlalchemy import func
+    from app.models import Faculty
+
+    coverage_event = (notification_type or "").strip().upper() or "TEAM_REGISTRATION"
+    yr_filter = (academic_year or "").strip() or None
+
+    # 1. Eligible teams & members in academic year scope (primary identity: student_id or member.id)
+    members = (
+        db.query(TeamMember, Team.team_number)
+        .join(Team, Team.id == TeamMember.team_id)
+        .options(joinedload(TeamMember.student))
+        .filter(Team.team_size.in_((2, 3, 4)))
+        .all()
+    )
+
+    eligible_student_keys: set[tuple[str, int]] = set()
+    team_member_keys: dict[int, list[tuple[str, int]]] = {}
+    team_numbers_in_scope: set[int] = set()
+    valid_addr_set: set[str] = set()
+    duplicate_addresses = 0
+    missing_addresses = 0
+    total_registered_students = 0
+
+    for m, tnum in members:
+        if not _team_matches_academic_year(tnum, yr_filter):
+            continue
+        total_registered_students += 1
+        team_numbers_in_scope.add(m.team_id)
+        addr = _resolve_member_email(m)
+        if not addr or not VALID_EMAIL_RE.match(addr):
+            missing_addresses += 1
+            continue
+        if addr in valid_addr_set:
+            duplicate_addresses += 1
+        else:
+            valid_addr_set.add(addr)
+        ident = ("S", int(m.student_id)) if m.student_id is not None else ("M", int(m.id))
+        eligible_student_keys.add(ident)
+        team_member_keys.setdefault(m.team_id, []).append(ident)
+
+    # 2. Successful student notifications for the selected coverage_event ONLY
+    sent_student_q = db.query(
+        EmailLog.student_id,
+        EmailLog.team_member_id,
+        EmailLog.recipient_email,
+        Team.team_number,
+    ).outerjoin(Team, Team.id == EmailLog.team_id).filter(
+        EmailLog.notification_type == coverage_event,
+        EmailLog.recipient_role == "STUDENT",
+        EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")),
+    )
+    notified_student_keys: set[tuple[str, int]] = set()
+    # Map email -> member keys only for legacy logs missing student_id/team_member_id
+    email_to_idents: dict[str, list[tuple[str, int]]] = {}
+    for m, tnum in members:
+        if not _team_matches_academic_year(tnum, yr_filter):
+            continue
+        addr = _resolve_member_email(m)
+        if addr and VALID_EMAIL_RE.match(addr):
+            ident = ("S", int(m.student_id)) if m.student_id is not None else ("M", int(m.id))
+            email_to_idents.setdefault(addr, []).append(ident)
+
+    for sid, tmid, remail, tnum in sent_student_q.all():
+        if tnum and not _team_matches_academic_year(tnum, yr_filter):
+            continue
+        if sid is not None:
+            ident = ("S", int(sid))
+            if ident in eligible_student_keys:
+                notified_student_keys.add(ident)
+        elif tmid is not None:
+            ident = ("M", int(tmid))
+            if ident in eligible_student_keys:
+                notified_student_keys.add(ident)
+        elif remail:
+            for ident in email_to_idents.get(remail.strip().lower(), []):
+                if ident in eligible_student_keys:
+                    notified_student_keys.add(ident)
+
+    eligible_students = len(eligible_student_keys)
+    student_notified = min(eligible_students, len(notified_student_keys))
+    student_remaining = max(0, eligible_students - student_notified)
+    student_cov_pct = round((student_notified / eligible_students) * 100.0, 1) if eligible_students > 0 else 0.0
+
+    # 3. Team notification coverage (strictly summing to total_eligible_teams)
+    fully_notified_teams = 0
+    partially_notified_teams = 0
+    not_notified_teams = 0
+    for tid in team_numbers_in_scope:
+        m_idents = team_member_keys.get(tid, [])
+        if not m_idents:
+            not_notified_teams += 1
+            continue
+        notified_in_team = sum(1 for ident in set(m_idents) if ident in notified_student_keys)
+        unique_in_team = len(set(m_idents))
+        if notified_in_team >= unique_in_team:
+            fully_notified_teams += 1
+        elif notified_in_team > 0:
+            partially_notified_teams += 1
+        else:
+            not_notified_teams += 1
+    total_eligible_teams = len(team_numbers_in_scope)
+
+    # 4. Separate Faculty coverage
+    active_faculties = db.query(Faculty).filter(Faculty.status == "Active").all()
+    eligible_fac_ids = {
+        f.id for f in active_faculties if f.email and VALID_EMAIL_RE.match(f.email.strip().lower())
+    }
+    fac_event_filter = (
+        (coverage_event,)
+        if coverage_event in ("FACULTY_REQUEST_RECEIVED", "FINAL_FACULTY_ALLOCATION", "REQUEST_WITHDRAWN")
+        else ("FACULTY_REQUEST_RECEIVED", "FINAL_FACULTY_ALLOCATION")
+    )
+    notified_fac_ids = {
+        int(r[0])
+        for r in db.query(EmailLog.faculty_id)
+        .filter(
+            EmailLog.recipient_role == "FACULTY",
+            EmailLog.faculty_id.isnot(None),
+            EmailLog.notification_type.in_(fac_event_filter),
+            EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")),
+        )
+        .distinct()
+        .all()
+        if r[0] is not None and int(r[0]) in eligible_fac_ids
+    }
+    eligible_faculty_count = len(eligible_fac_ids)
+    faculty_notified_count = len(notified_fac_ids)
+    faculty_remaining_count = max(0, eligible_faculty_count - faculty_notified_count)
+    faculty_cov_pct = round((faculty_notified_count / eligible_faculty_count) * 100.0, 1) if eligible_faculty_count > 0 else 0.0
+
+    # 5. Mutually exclusive EmailLog job state counts (filtered by event/year if selected)
+    state_q = db.query(EmailLog)
+    if notification_type and notification_type.strip():
+        state_q = state_q.filter(EmailLog.notification_type == coverage_event)
+    if yr_filter:
+        state_q = state_q.filter(EmailLog.academic_year.ilike(f"%{yr_filter}%"))
+
+    rows_state = state_q.with_entities(
+        EmailLog.status,
+        EmailLog.next_retry_at,
+        EmailLog.attempts,
+        EmailLog.sent_at,
+        EmailLog.last_webhook_event_type,
+    ).all()
+
+    total_jobs = len(rows_state)
+    gmail_accepted = 0
+    legacy_accepted = 0
+    queued = 0
+    processing = 0
+    retry_scheduled = 0
+    failed = 0
+    cancelled = 0
+    unknown_outcome = 0
+    bounced = 0
+    complained = 0
+    retry_attempts = 0
+    last_successful_at = None
+
+    for st, next_retry, att, s_at, wb_type in rows_state:
+        st_u = (st or "").upper()
+        if (att or 0) > 1:
+            retry_attempts += int(att) - 1
+        if wb_type == "email.bounced":
+            bounced += 1
+        elif wb_type == "email.complained":
+            complained += 1
+
+        if st_u in ("SENT", "ACCEPTED", "DELIVERED"):
+            gmail_accepted += 1
+            if st_u == "ACCEPTED":
+                legacy_accepted += 1
+            if s_at and (last_successful_at is None or s_at > last_successful_at):
+                last_successful_at = s_at
+        elif st_u in ("PENDING", "QUEUED"):
+            if next_retry is not None:
+                retry_scheduled += 1
+            else:
+                queued += 1
+        elif st_u in ("SENDING", "PROCESSING"):
+            processing += 1
+        elif st_u == "RETRY_SCHEDULED":
+            retry_scheduled += 1
+        elif st_u == "FAILED":
+            failed += 1
+        elif st_u == "CANCELLED":
+            cancelled += 1
+        elif st_u == "UNKNOWN_OUTCOME":
+            unknown_outcome += 1
+
+    return {
+        "coverage_event": coverage_event,
+        "coverage_academic_year": yr_filter,
+        "total_emails": total_jobs,
+        "eligible_students_count": eligible_students,
+        "total_registered_students": total_registered_students,
+        "valid_email_addresses": eligible_students,
+        "missing_email_addresses": missing_addresses,
+        "duplicate_addresses": duplicate_addresses,
+        "student_notified_count": student_notified,
+        "remaining_count": student_remaining,
+        "student_coverage_pct": student_cov_pct,
+        "total_teams": total_eligible_teams,
+        "teams_notified_count": fully_notified_teams + partially_notified_teams,
+        "fully_notified_teams": fully_notified_teams,
+        "partially_notified_teams": partially_notified_teams,
+        "not_notified_teams": not_notified_teams,
+        "eligible_faculty_count": eligible_faculty_count,
+        "faculty_notified_count": faculty_notified_count,
+        "faculty_remaining_count": faculty_remaining_count,
+        "faculty_coverage_pct": faculty_cov_pct,
+        "gmail_accepted_count": gmail_accepted,
+        "sent_count": student_notified,
+        "accepted_count": gmail_accepted,
+        "delivered_count": 0,
+        "queued_count": queued,
+        "processing_count": processing,
+        "sending_count": processing,
+        "retry_scheduled_count": retry_scheduled,
+        "pending_count": queued + processing + retry_scheduled,
+        "failed_count": failed,
+        "cancelled_count": cancelled,
+        "unknown_outcome_count": unknown_outcome,
+        "bounced_count": bounced,
+        "complained_count": complained,
+        "retry_count": retry_attempts,
+        "legacy_accepted_status_count": legacy_accepted,
+        "last_successful_at": last_successful_at,
+    }
+
+
+def reconcile_email_statistics(db: Session) -> dict:
+    """Reconcile PostgreSQL email job states, recover stale SENDING leases, and report discrepancies without sending."""
+    stale_recovered = recover_stale_email_jobs()
+    stats = compute_email_coverage_stats(db)
+    missing_fa = preview_missing_final_acceptance_emails(db)
+
+    from sqlalchemy import func
+    dup_logical = int(
+        db.query(func.count())
+        .select_from(
+            db.query(EmailLog.idempotency_key)
+            .filter(EmailLog.idempotency_key.isnot(None))
+            .group_by(EmailLog.idempotency_key)
+            .having(func.count(EmailLog.id) > 1)
+            .subquery()
+        )
+        .scalar()
+        or 0
+    )
+
+    return {
+        "ok": True,
+        "stale_sending_recovered": stale_recovered,
+        "total_email_jobs": stats["total_emails"],
+        "gmail_accepted_jobs": stats["gmail_accepted_count"],
+        "queued_jobs": stats["queued_count"],
+        "processing_jobs": stats["processing_count"],
+        "retry_scheduled_jobs": stats["retry_scheduled_count"],
+        "failed_jobs": stats["failed_count"],
+        "duplicate_logical_jobs": dup_logical,
+        "legacy_accepted_status_count": stats["legacy_accepted_status_count"],
+        "missing_final_acceptance_students": missing_fa["missing_student_emails_count"],
+        "missing_final_acceptance_faculty": missing_fa["missing_faculty_emails_count"],
+        "eligible_students_total": stats["eligible_students_count"],
+        "team_reg_notified_students": stats["student_notified_count"],
+        "team_reg_remaining_students": stats["remaining_count"],
+        "message": (
+            f"Reconciled {stats['total_emails']} email jobs: recovered {stale_recovered} stale SENDING lease(s), "
+            f"{stats['gmail_accepted_count']} Gmail Accepted, {stats['queued_count']} Queued, "
+            f"{stats['processing_count']} Processing, {stats['failed_count']} Failed. "
+            f"Student coverage (Team Registration): {stats['student_notified_count']}/{stats['eligible_students_count']} "
+            f"({stats['student_coverage_pct']}%)."
         ),
     }

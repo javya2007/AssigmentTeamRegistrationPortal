@@ -602,6 +602,10 @@ export const api = {
       method: 'POST',
       timeoutMs: 120000,
     }),
+  reconcileEmailStatistics: () =>
+    request('/api/admin/emails/reconcile', {
+      method: 'POST',
+    }),
   downloadExcelReport: (filename) =>
     downloadFile(`/api/admin/reports/${filename}`, filename),
   downloadAllReportsZip: () =>

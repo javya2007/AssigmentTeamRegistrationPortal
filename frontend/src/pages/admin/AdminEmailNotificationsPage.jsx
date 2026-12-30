@@ -56,6 +56,7 @@ export default function AdminEmailNotificationsPage() {
   const [recoverPreview, setRecoverPreview] = useState(null)
   const [loadingRecoverPreview, setLoadingRecoverPreview] = useState(false)
   const [recoveringFinal, setRecoveringFinal] = useState(false)
+  const [reconciling, setReconciling] = useState(false)
   const [batchLimit, setBatchLimit] = useState('')
   const [resendingId, setResendingId] = useState(null)
   const [detailLog, setDetailLog] = useState(null)
@@ -301,6 +302,24 @@ export default function AdminEmailNotificationsPage() {
     }
   }
 
+  const handleReconcileStatistics = async () => {
+    if (reconciling) return
+    setReconciling(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await api.reconcileEmailStatistics()
+      setNotice(
+        `${res.message} (Missing Final Acceptance: ${res.missing_final_acceptance_students} student, ${res.missing_final_acceptance_faculty} faculty; Duplicate logical jobs: ${res.duplicate_logical_jobs}).`
+      )
+      loadData()
+    } catch (err) {
+      setError(err.message || 'Failed to reconcile email statistics.')
+    } finally {
+      setReconciling(false)
+    }
+  }
+
   const handleConfirmRecoverFinal = async () => {
     if (recoveringFinal) return
     setRecoveringFinal(true)
@@ -363,6 +382,15 @@ export default function AdminEmailNotificationsPage() {
           >
             <Eye className="h-4 w-4 text-[#010D47]" />
             Preview Templates
+          </button>
+          <button
+            type="button"
+            disabled={reconciling}
+            onClick={handleReconcileStatistics}
+            className="btn-outline py-2.5 px-4 text-xs sm:text-sm disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 text-[#010D47] ${reconciling ? 'animate-spin' : ''}`} />
+            {reconciling ? 'Reconciling...' : 'Reconcile Email Statistics'}
           </button>
           <button
             type="button"
@@ -442,32 +470,44 @@ export default function AdminEmailNotificationsPage() {
       {notice && <AlertBanner type="success">{notice}</AlertBanner>}
       {error && <AlertBanner type="error">{error}</AlertBanner>}
 
-      {/* Live Student Coverage Progress Bar */}
+      {/* Live Student & Faculty Coverage Progress Bar */}
       {overview && (
         <div className="portal-card p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-bold text-[#010D47]">
-              Student Email Coverage: {overview.sent_count ?? 0} /{' '}
-              {overview.valid_email_addresses || overview.eligible_students_count || 0} unique recipients
-              {' '}({Math.min(100, Math.round(((overview.sent_count || 0) / Math.max(1, overview.valid_email_addresses || overview.eligible_students_count || 1)) * 100))}%)
+              Student Email Coverage ({overview.coverage_event || 'TEAM_REGISTRATION'}
+              {overview.coverage_academic_year ? ` • ${overview.coverage_academic_year}` : ''}):{' '}
+              {overview.student_notified_count ?? overview.sent_count ?? 0} /{' '}
+              {overview.eligible_students_count ?? 0} eligible students
+              {' '}({overview.student_coverage_pct ?? 0}%)
             </span>
             <span className="text-slate-600">
-              Teams Fully Notified: <strong className="text-emerald-700">{overview.fully_notified_teams ?? 0} / {overview.total_teams ?? 0}</strong> •
-              Partially Notified: <strong className="text-amber-700">{overview.partially_notified_teams ?? 0}</strong> •
-              Remaining: <strong className="text-[#010D47]">{overview.remaining_count ?? 0}</strong> •
-              Queued: <strong>{overview.pending_count ?? 0}</strong> •
-              Sending: <strong>{overview.sending_count ?? 0}</strong> •
-              Missing: <strong>{overview.missing_email_addresses ?? 0}</strong> •
-              Duplicates: <strong>{overview.duplicate_addresses ?? 0}</strong>
+              Teams Fully Notified: <strong className="text-[#16A34A]">{overview.fully_notified_teams ?? 0} / {overview.total_teams ?? 0}</strong> •
+              Partially Notified: <strong className="text-[#EA580C]">{overview.partially_notified_teams ?? 0}</strong> •
+              Not Notified: <strong className="text-[#DC2626]">{overview.not_notified_teams ?? 0}</strong> •
+              Remaining Students: <strong className="text-[#010D47]">{overview.remaining_count ?? 0}</strong>
             </span>
           </div>
           <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
             <div
-              className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+              className="h-full rounded-full bg-[#16A34A] transition-all duration-300"
               style={{
-                width: `${Math.min(100, Math.round(((overview.sent_count || 0) / Math.max(1, overview.valid_email_addresses || overview.eligible_students_count || 1)) * 100))}%`,
+                width: `${Math.min(100, Math.max(0, overview.student_coverage_pct ?? 0))}%`,
               }}
             />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-0.5">
+            <span>
+              Faculty Coverage: <strong className="text-[#010D47]">{overview.faculty_notified_count ?? 0} / {overview.eligible_faculty_count ?? 0}</strong>{' '}
+              ({overview.faculty_coverage_pct ?? 0}%) • Remaining Faculty: <strong>{overview.faculty_remaining_count ?? 0}</strong>
+            </span>
+            <span>
+              Queue States — Queued: <strong className="text-[#D97706]">{overview.queued_count ?? 0}</strong> •
+              Processing: <strong className="text-[#2563EB]">{overview.processing_count ?? 0}</strong> •
+              Retry Scheduled: <strong className="text-[#EA580C]">{overview.retry_scheduled_count ?? 0}</strong> •
+              Missing Email: <strong>{overview.missing_email_addresses ?? 0}</strong> •
+              Shared Addresses: <strong>{overview.duplicate_addresses ?? 0}</strong>
+            </span>
           </div>
         </div>
       )}
@@ -529,38 +569,38 @@ export default function AdminEmailNotificationsPage() {
 
         <div className="portal-card p-4 space-y-1.5">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Submitted / Delivered
+            Total Jobs / Gmail Accepted
           </span>
           <div className="flex items-baseline gap-2.5">
             <span className="text-2xl font-black text-[#010D47]">
               {overview?.total_emails ?? 0}
             </span>
             <span className="text-xs font-semibold text-slate-400">/</span>
-            <span className="text-2xl font-black text-emerald-700">
-              {overview?.delivered_count ?? 0}
+            <span className="text-2xl font-black text-[#16A34A]">
+              {overview?.gmail_accepted_count ?? overview?.accepted_count ?? 0}
             </span>
           </div>
           <p className="text-[11px] text-slate-500">
-            Accepted: <strong>{overview?.accepted_count ?? 0}</strong> • Eligible Students:{' '}
-            <strong>{overview?.eligible_students_count ?? 0}</strong>
+            Eligible Students: <strong>{overview?.eligible_students_count ?? 0}</strong> • Faculty:{' '}
+            <strong>{overview?.eligible_faculty_count ?? 0}</strong>
           </p>
         </div>
 
         <div className="portal-card p-4 space-y-1.5">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Failed / Bounced / Pending
+            Failed / Queued / Processing
           </span>
           <div className="flex items-baseline gap-2.5">
-            <span className="text-2xl font-black text-red-600">
+            <span className="text-2xl font-black text-[#DC2626]">
               {overview?.failed_count ?? 0}
             </span>
             <span className="text-xs font-semibold text-slate-400">/</span>
-            <span className="text-2xl font-black text-amber-700">
-              {overview?.bounced_count ?? 0}
+            <span className="text-2xl font-black text-[#D97706]">
+              {overview?.queued_count ?? 0}
             </span>
             <span className="text-xs font-semibold text-slate-400">/</span>
-            <span className="text-2xl font-black text-slate-600">
-              {overview?.pending_count ?? 0}
+            <span className="text-2xl font-black text-[#2563EB]">
+              {overview?.processing_count ?? 0}
             </span>
           </div>
           <div className="pt-0.5 flex items-center gap-2">

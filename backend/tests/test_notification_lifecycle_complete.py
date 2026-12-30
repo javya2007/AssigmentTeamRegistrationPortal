@@ -336,3 +336,87 @@ def test_faculty_year_wise_counts_consistent_across_list_detail_and_overview():
             assert item.third_year_teams == 1
             assert item.total_students == 5
             assert item.availability_status == "AVAILABLE"
+
+
+def test_event_scoped_coverage_team_counts_and_reconcile():
+    from datetime import datetime, timedelta, timezone
+    from app.models import Faculty
+    from app.services.email_service import (
+        compute_email_coverage_stats,
+        reconcile_email_statistics,
+    )
+
+    Session = _setup_db()
+    with Session() as db:
+        # Zero eligible students safe handling
+        empty_stats = compute_email_coverage_stats(db)
+        assert empty_stats["eligible_students_count"] == 0
+        assert empty_stats["student_coverage_pct"] == 0.0
+        assert empty_stats["total_teams"] == 0
+
+        s1 = Student(registration_number="25091A0701", name="S1", date_of_birth=date(2007, 1, 1), password_hash="x", gender="Male", section="A1", year="II Year", email="s1@rgmcet.edu.in")
+        s2 = Student(registration_number="25091A0702", name="S2", date_of_birth=date(2007, 1, 2), password_hash="x", gender="Female", section="A1", year="II Year", email="s2@rgmcet.edu.in")
+        s3 = Student(registration_number="24091A0703", name="S3", date_of_birth=date(2006, 1, 3), password_hash="x", gender="Male", section="A1", year="III Year", email="s3@rgmcet.edu.in")
+        s4 = Student(registration_number="24091A0704", name="S4", date_of_birth=date(2006, 1, 4), password_hash="x", gender="Female", section="A1", year="III Year", email="s4@rgmcet.edu.in")
+        fac = Faculty(faculty_code="FAC999", original_serial_number=99, name="Dr. Cov", designation="Prof", department="CSE", status="Active", email="drcov@rgmcet.edu.in")
+        db.add_all([s1, s2, s3, s4, fac])
+        db.flush()
+
+        t_ii = Team(team_number="25CSE901", group_name="Group A", team_size=2, leader_student_id=s1.id, approval_status="PENDING", is_locked=True)
+        t_iii = Team(team_number="24CSE901", group_name="Group A", team_size=2, leader_student_id=s3.id, approval_status="PENDING", is_locked=True)
+        db.add_all([t_ii, t_iii])
+        db.flush()
+        m1 = TeamMember(team_id=t_ii.id, student_id=s1.id, is_leader=True, member_order=1, student_name=s1.name, registration_number=s1.registration_number, gender="Male", section="A1", mobile_number="9800090001", email=s1.email, group_name="Group A", github_url="https://github.com/c1", linkedin_url="https://linkedin.com/in/c1")
+        m2 = TeamMember(team_id=t_ii.id, student_id=s2.id, is_leader=False, member_order=2, student_name=s2.name, registration_number=s2.registration_number, gender="Female", section="A1", mobile_number="9800090002", email=s2.email, group_name="Group A", github_url="https://github.com/c2", linkedin_url="https://linkedin.com/in/c2")
+        m3 = TeamMember(team_id=t_iii.id, student_id=s3.id, is_leader=True, member_order=1, student_name=s3.name, registration_number=s3.registration_number, gender="Male", section="A1", mobile_number="9800090003", email=s3.email, group_name="Group A", github_url="https://github.com/c3", linkedin_url="https://linkedin.com/in/c3")
+        m4 = TeamMember(team_id=t_iii.id, student_id=s4.id, is_leader=False, member_order=2, student_name=s4.name, registration_number=s4.registration_number, gender="Female", section="A1", mobile_number="9800090004", email=s4.email, group_name="Group A", github_url="https://github.com/c4", linkedin_url="https://linkedin.com/in/c4")
+        db.add_all([m1, m2, m3, m4])
+        db.flush()
+
+        stale_ts = datetime.now(timezone.utc) - timedelta(minutes=15)
+        db.add_all([
+            # t_ii: fully notified (both s1 & s2) for TEAM_REGISTRATION
+            EmailLog(team_id=t_ii.id, team_member_id=m1.id, student_id=s1.id, notification_type="TEAM_REGISTRATION", recipient_role="STUDENT", recipient_name=s1.name, recipient_email=s1.email, subject="Reg", status="SENT", academic_year="Second Year"),
+            EmailLog(team_id=t_ii.id, team_member_id=m2.id, student_id=s2.id, notification_type="TEAM_REGISTRATION", recipient_role="STUDENT", recipient_name=s2.name, recipient_email=s2.email, subject="Reg", status="SENT", academic_year="Second Year"),
+            # t_iii: partially notified (s3 SENT, s4 stuck in stale SENDING)
+            EmailLog(team_id=t_iii.id, team_member_id=m3.id, student_id=s3.id, notification_type="TEAM_REGISTRATION", recipient_role="STUDENT", recipient_name=s3.name, recipient_email=s3.email, subject="Reg", status="ACCEPTED", academic_year="Third Year"),
+            EmailLog(team_id=t_iii.id, team_member_id=m4.id, student_id=s4.id, notification_type="TEAM_REGISTRATION", recipient_role="STUDENT", recipient_name=s4.name, recipient_email=s4.email, subject="Reg", status="SENDING", academic_year="Third Year", updated_at=stale_ts),
+            # Other events & faculty logs must NOT inflate TEAM_REGISTRATION student coverage
+            EmailLog(team_id=t_ii.id, team_member_id=m1.id, student_id=s1.id, notification_type="STUDENT_REQUEST_PENDING", recipient_role="STUDENT", recipient_name=s1.name, recipient_email=s1.email, subject="Req", status="SENT"),
+            EmailLog(team_id=t_ii.id, faculty_id=fac.id, notification_type="FACULTY_REQUEST_RECEIVED", recipient_role="FACULTY", recipient_name=fac.name, recipient_email=fac.email, subject="FacReq", status="SENT"),
+        ])
+        db.commit()
+
+        stats = compute_email_coverage_stats(db)
+        assert stats["eligible_students_count"] == 4
+        assert stats["student_notified_count"] == 3
+        assert stats["remaining_count"] == 1
+        assert stats["student_coverage_pct"] == 75.0
+        assert stats["fully_notified_teams"] == 1
+        assert stats["partially_notified_teams"] == 1
+        assert stats["not_notified_teams"] == 0
+        assert stats["fully_notified_teams"] + stats["partially_notified_teams"] + stats["not_notified_teams"] == stats["total_teams"] == 2
+        assert stats["eligible_faculty_count"] == 1
+        assert stats["faculty_notified_count"] == 1
+        # Mutually exclusive states: 5 SENT/ACCEPTED, 1 SENDING (not in queued)
+        assert stats["gmail_accepted_count"] == 5
+        assert stats["processing_count"] == 1
+        assert stats["queued_count"] == 0
+
+        # Year-scoped filtering
+        ii_stats = compute_email_coverage_stats(db, academic_year="Second Year")
+        assert ii_stats["eligible_students_count"] == 2
+        assert ii_stats["student_notified_count"] == 2
+        assert ii_stats["student_coverage_pct"] == 100.0
+
+        # Reconcile recovers stale SENDING lease when SessionLocal is used
+        from app.services import email_service
+        old_sl = email_service.SessionLocal
+        email_service.SessionLocal = Session
+        try:
+            rec = reconcile_email_statistics(db)
+            assert rec["stale_sending_recovered"] == 1
+            assert rec["queued_jobs"] == 1
+            assert rec["processing_jobs"] == 0
+        finally:
+            email_service.SessionLocal = old_sl

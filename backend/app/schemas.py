@@ -522,6 +522,25 @@ class FinalAcceptanceRecoveryResponse(BaseModel):
     message: str
 
 
+class EmailReconciliationReportResponse(BaseModel):
+    ok: bool = True
+    stale_sending_recovered: int = 0
+    total_email_jobs: int = 0
+    gmail_accepted_jobs: int = 0
+    queued_jobs: int = 0
+    processing_jobs: int = 0
+    retry_scheduled_jobs: int = 0
+    failed_jobs: int = 0
+    duplicate_logical_jobs: int = 0
+    legacy_accepted_status_count: int = 0
+    missing_final_acceptance_students: int = 0
+    missing_final_acceptance_faculty: int = 0
+    eligible_students_total: int = 0
+    team_reg_notified_students: int = 0
+    team_reg_remaining_students: int = 0
+    message: str
+
+
 class AdminEmailOverviewResponse(BaseModel):
     total_emails: int
     eligible_students_count: int = 0
@@ -544,6 +563,21 @@ class AdminEmailOverviewResponse(BaseModel):
     teams_notified_count: int = 0
     fully_notified_teams: int = 0
     partially_notified_teams: int = 0
+    not_notified_teams: int = 0
+    coverage_event: str = "TEAM_REGISTRATION"
+    coverage_academic_year: str | None = None
+    student_notified_count: int = 0
+    student_coverage_pct: float = 0.0
+    eligible_faculty_count: int = 0
+    faculty_notified_count: int = 0
+    faculty_remaining_count: int = 0
+    faculty_coverage_pct: float = 0.0
+    queued_count: int = 0
+    processing_count: int = 0
+    retry_scheduled_count: int = 0
+    cancelled_count: int = 0
+    unknown_outcome_count: int = 0
+    gmail_accepted_count: int = 0
     paused_due_to_quota: bool = False
     quota_pause_reason: str | None = None
     total: int = 0
