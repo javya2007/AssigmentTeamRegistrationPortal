@@ -38,12 +38,14 @@ engine = create_engine(
 
 @event.listens_for(engine, "connect")
 def _configure_pg_connection(dbapi_connection, _connection_record) -> None:
-    if engine.dialect.name == "postgresql" and settings.DB_STATEMENT_TIMEOUT_MS > 0:
+    if engine.dialect.name == "postgresql":
         cursor = dbapi_connection.cursor()
         try:
-            cursor.execute(
-                f"SET statement_timeout = {int(settings.DB_STATEMENT_TIMEOUT_MS)}"
-            )
+            if settings.DB_STATEMENT_TIMEOUT_MS > 0:
+                cursor.execute(
+                    f"SET statement_timeout = {int(settings.DB_STATEMENT_TIMEOUT_MS)}"
+                )
+            cursor.execute("SET idle_in_transaction_session_timeout = 15000")
         finally:
             cursor.close()
 

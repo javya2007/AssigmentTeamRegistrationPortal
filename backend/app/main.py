@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import time
+import traceback
 import uuid
 
 from anyio import to_thread
@@ -17,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import InterfaceError as SQLAlchemyInterfaceError
 from sqlalchemy.exc import OperationalError as SQLAlchemyOperationalError
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from sqlalchemy.orm import Session
 
 # Load environment variables from backend/.env and workspace .env at entry point
@@ -71,12 +73,26 @@ class _StructuredJsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": msg,
         }
-        for attr in ("request_id", "method", "route", "status", "duration_ms", "role", "latency_tier"):
+        for attr in (
+            "request_id",
+            "method",
+            "route",
+            "status",
+            "duration_ms",
+            "db_duration_ms",
+            "role",
+            "error_code",
+            "latency_tier",
+        ):
             val = getattr(record, attr, None)
             if val is not None:
                 payload[attr] = val
         if record.exc_info and record.exc_info[0] is not None:
             payload["exception_type"] = record.exc_info[0].__name__
+            if record.levelno >= logging.ERROR:
+                payload["traceback"] = _redact_sensitive_text(
+                    "".join(traceback.format_exception(*record.exc_info))[-2000:]
+                )
         return json.dumps(payload, default=str)
 
 
@@ -199,6 +215,37 @@ async def request_context_middleware(request: Request, call_next):
     start = time.perf_counter()
     try:
         response = await call_next(request)
+    except SQLAlchemyTimeoutError as exc:
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        logger.error(
+            "DATABASE_CONNECTION_TIMEOUT [%s] %s %s after %.1fms: %s",
+            request_id,
+            request.method,
+            request.url.path,
+            elapsed_ms,
+            type(exc).__name__,
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "route": request.url.path,
+                "status": 503,
+                "duration_ms": round(elapsed_ms, 1),
+                "error_code": "DATABASE_CONNECTION_TIMEOUT",
+            },
+        )
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Database is temporarily busy. Please try again in a moment.",
+                "error_code": "DATABASE_CONNECTION_TIMEOUT",
+                "request_id": request_id,
+            },
+            headers={
+                "X-Request-ID": request_id,
+                "X-Process-Time-Ms": f"{elapsed_ms:.1f}",
+                "Retry-After": "3",
+            },
+        )
     except (SQLAlchemyInterfaceError, SQLAlchemyOperationalError) as exc:
         elapsed_ms = (time.perf_counter() - start) * 1000
         logger.warning(
@@ -323,7 +370,7 @@ async def request_context_middleware(request: Request, call_next):
                 "route": request.url.path,
                 "status": response.status_code,
                 "duration_ms": round(elapsed_ms, 1),
-                "latency_tier": "SLOW_REQUEST",
+                "latency_tier": "SLOW_API_REQUEST",
             },
         )
     return response

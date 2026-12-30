@@ -1,17 +1,24 @@
 import { useEffect, useRef } from 'react'
 
+const NON_RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 409, 422])
+
 /**
- * Reusable 10-second background auto-refresh hook.
- * - Pauses when browser tab is hidden and refreshes immediately on return.
+ * Reusable background auto-refresh hook.
+ * - Pauses when browser tab is hidden and refreshes on return (unless stopped permanently).
  * - Prevents duplicate overlapping requests if a previous refresh is still in flight.
  * - Cancels in-flight requests via AbortController when the component unmounts.
+ * - Applies controlled exponential backoff and stops after maxRetries or non-retryable 4xx errors.
  * - Preserves component state, filters, pagination, and unsaved form drafts.
  */
-export function useAutoRefresh(refreshFn, { intervalMs = 10000, enabled = true } = {}) {
+export function useAutoRefresh(
+  refreshFn,
+  { intervalMs = 30000, enabled = true, maxRetries = 3 } = {}
+) {
   const fnRef = useRef(refreshFn)
   const inFlightRef = useRef(false)
   const abortRef = useRef(null)
   const errorStreakRef = useRef(0)
+  const haltedRef = useRef(false)
 
   useEffect(() => {
     fnRef.current = refreshFn
@@ -22,18 +29,23 @@ export function useAutoRefresh(refreshFn, { intervalMs = 10000, enabled = true }
 
     let unmounted = false
     let timerId = null
+    haltedRef.current = false
+    errorStreakRef.current = 0
 
     const scheduleNext = () => {
-      if (unmounted) return
+      if (unmounted || haltedRef.current) return
       const backoffFactor = Math.min(4, 2 ** errorStreakRef.current)
-      const baseDelay = Math.min(60000, intervalMs * (errorStreakRef.current > 0 ? backoffFactor : 1))
+      const baseDelay = Math.min(
+        120000,
+        intervalMs * (errorStreakRef.current > 0 ? backoffFactor : 1)
+      )
       // Add +/- 15% jitter to prevent synchronized thundering-herd polling spikes
       const jitteredDelay = Math.round(baseDelay * (0.85 + Math.random() * 0.3))
       timerId = setTimeout(run, jitteredDelay)
     }
 
     const run = async () => {
-      if (unmounted) return
+      if (unmounted || haltedRef.current) return
       if (typeof document !== 'undefined' && document.hidden) {
         scheduleNext()
         return
@@ -45,22 +57,41 @@ export function useAutoRefresh(refreshFn, { intervalMs = 10000, enabled = true }
       try {
         await fnRef.current?.({ signal: controller.signal })
         errorStreakRef.current = 0
-      } catch {
-        errorStreakRef.current = Math.min(4, errorStreakRef.current + 1)
+      } catch (err) {
+        if (controller.signal.aborted || unmounted) return
+        const status = err?.status
+        if (
+          err?.nonRetryable === true ||
+          (typeof status === 'number' && NON_RETRYABLE_STATUSES.has(status))
+        ) {
+          haltedRef.current = true
+          return
+        }
+        errorStreakRef.current += 1
+        if (maxRetries > 0 && errorStreakRef.current >= maxRetries) {
+          haltedRef.current = true
+          return
+        }
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null
         }
         inFlightRef.current = false
-        scheduleNext()
+        if (!haltedRef.current) {
+          scheduleNext()
+        }
       }
     }
 
     scheduleNext()
 
     const handleVisibilityChange = () => {
-      if (typeof document !== 'undefined' && !document.hidden) {
-        errorStreakRef.current = 0
+      if (
+        typeof document !== 'undefined' &&
+        !document.hidden &&
+        !haltedRef.current &&
+        !inFlightRef.current
+      ) {
         if (timerId) clearTimeout(timerId)
         run()
       }
@@ -81,5 +112,5 @@ export function useAutoRefresh(refreshFn, { intervalMs = 10000, enabled = true }
         document.removeEventListener('visibilitychange', handleVisibilityChange)
       }
     }
-  }, [intervalMs, enabled])
+  }, [intervalMs, enabled, maxRetries])
 }

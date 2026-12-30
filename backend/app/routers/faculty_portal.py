@@ -44,6 +44,7 @@ from app.services.faculty_service import (
     decide_faculty_team_approval,
     final_accept_faculty_teams,
     get_faculty_assigned_team_detail,
+    get_faculty_details,
     get_faculty_portal_dashboard,
     serialize_faculty_account,
     upsert_faculty_team_evaluation,
@@ -198,7 +199,9 @@ def get_faculty_my_teams(
     faculty_account: FacultyAccount = Depends(get_current_faculty_ready),
     db: Session = Depends(get_db),
 ):
-    teams = get_faculty_portal_dashboard(db, faculty_account).allocated_teams
+    if faculty_account.faculty_id is None:
+        return []
+    teams = get_faculty_details(db, faculty_account.faculty_id).assigned_teams
     if approval_status and approval_status.strip().upper() in ("PENDING", "APPROVED", "REJECTED"):
         target = approval_status.strip().upper()
         teams = [t for t in teams if (t.approval_status or "PENDING") == target]

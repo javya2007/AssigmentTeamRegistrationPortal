@@ -40,7 +40,7 @@ export default function AdminFacultyDetailsPage() {
   }, [loadDetails])
 
   useAutoRefresh(() => loadDetails({ silent: true }), {
-    intervalMs: 12000,
+    intervalMs: 30000,
     enabled: !unallocating,
   })
 

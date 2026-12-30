@@ -213,7 +213,7 @@ export default function AdminDashboardPage() {
     loadStats()
   }, [loadStats])
 
-  useAutoRefresh(() => loadStats({ silent: true }), { intervalMs: 10000 })
+  useAutoRefresh(() => loadStats({ silent: true }), { intervalMs: 30000 })
 
   const handleRetryFailedEmails = async () => {
     setRetryingEmails(true)

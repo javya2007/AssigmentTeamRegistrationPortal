@@ -99,7 +99,7 @@ export default function TeamMemberDashboardPage() {
     loadMemberDashboard()
   }, [loadMemberDashboard])
 
-  useAutoRefresh(() => loadMemberDashboard({ silent: true }), { intervalMs: 15000 })
+  useAutoRefresh(() => loadMemberDashboard({ silent: true }), { intervalMs: 45000 })
 
   if (loadingTeam && !teamData) {
     return <TeamDetailsSkeleton />

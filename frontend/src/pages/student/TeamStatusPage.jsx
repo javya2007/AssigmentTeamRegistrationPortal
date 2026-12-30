@@ -82,7 +82,7 @@ export default function TeamStatusPage() {
     loadTeamStatus()
   }, [loadTeamStatus])
 
-  useAutoRefresh(() => loadTeamStatus({ silent: true }), { intervalMs: 10000 })
+  useAutoRefresh(() => loadTeamStatus({ silent: true }), { intervalMs: 30000 })
 
   if (loading) return <TeamDetailsSkeleton />
 

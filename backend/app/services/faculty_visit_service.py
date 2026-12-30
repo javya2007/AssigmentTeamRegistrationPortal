@@ -2,12 +2,15 @@ from __future__ import annotations
 
 from collections import Counter
 from decimal import Decimal
+import logging
 from pathlib import Path
 import struct
 from typing import Any
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, defer, joinedload
+
+logger = logging.getLogger(__name__)
 
 from app.models import (
     FacultyAccount,
@@ -325,12 +328,20 @@ def get_faculty_visits_summary(
             total_visit_records=0,
         )
 
-    allocs = (
-        db.query(FacultyTeamAllocation)
-        .options(joinedload(FacultyTeamAllocation.team))
-        .filter(FacultyTeamAllocation.faculty_id == faculty_account.faculty_id)
-        .all()
-    )
+    try:
+        allocs = (
+            db.query(FacultyTeamAllocation)
+            .options(joinedload(FacultyTeamAllocation.team))
+            .filter(FacultyTeamAllocation.faculty_id == faculty_account.faculty_id)
+            .all()
+        )
+    except Exception:
+        logger.exception(
+            "FACULTY_VISIT_QUERY_FAILED faculty_id=%s",
+            faculty_account.faculty_id,
+            extra={"role": "faculty", "error_code": "FACULTY_VISIT_QUERY_FAILED"},
+        )
+        raise
     assigned_teams = [a.team for a in allocs if a.team is not None]
     if academic_year and academic_year.strip() and academic_year.strip().lower() != "all years":
         target = academic_year.strip().lower()
@@ -344,7 +355,11 @@ def get_faculty_visits_summary(
 
     visits = (
         db.query(FacultyVisit)
-        .options(joinedload(FacultyVisit.team), joinedload(FacultyVisit.faculty))
+        .options(
+            defer(FacultyVisit.image_data),
+            joinedload(FacultyVisit.team),
+            joinedload(FacultyVisit.faculty),
+        )
         .filter(FacultyVisit.faculty_id == faculty_account.faculty_id)
         .order_by(FacultyVisit.uploaded_at.desc())
         .all()

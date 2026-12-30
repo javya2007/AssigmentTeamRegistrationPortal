@@ -290,14 +290,10 @@ export default function FacultyDashboardPage() {
   })
   const [savingEval, setSavingEval] = useState(false)
 
-  const academicYearFilterRef = useRef(academicYearFilter)
   const mutationLockRef = useRef(false)
   const mutationSeqRef = useRef(0)
-  useEffect(() => {
-    academicYearFilterRef.current = academicYearFilter
-  }, [academicYearFilter])
 
-  const loadDashboard = useCallback(async ({ silent = false } = {}) => {
+  const loadDashboard = useCallback(async ({ silent = false, signal } = {}) => {
     if (!user) {
       if (!silent) setLoading(false)
       return
@@ -308,58 +304,73 @@ export default function FacultyDashboardPage() {
       setError('')
     }
 
-    // Load secondary modules independently so primary assigned teams render immediately
-    api.getFacultyWeeklyActivities()
-      .then((weeklyRes) => {
-        if (weeklyRes && mutationSeqRef.current === startSeq) setWeeklyData(weeklyRes)
-      })
-      .catch(() => null)
-    api.getFacultyVisits(academicYearFilterRef.current)
-      .then((visitsRes) => {
-        if (visitsRes && mutationSeqRef.current === startSeq) setVisitsData(visitsRes)
-      })
-      .catch(() => null)
-
     try {
-      const dashData = await api.getFacultyPortalDashboard()
-      if (mutationSeqRef.current !== startSeq) return
+      const dashData = await api.getFacultyPortalDashboard(signal ? { signal } : {})
+      if (signal?.aborted || mutationSeqRef.current !== startSeq) return
       setDashboard(dashData)
+      setError('')
       const resolvedTeams = dashData?.allocated_teams || []
       setMyTeams(resolvedTeams)
-      if (!visitTeamId && resolvedTeams.length > 0) {
-        setVisitTeamId(String(resolvedTeams[0].team_id))
-      }
+      setVisitTeamId((prev) => prev || (resolvedTeams.length > 0 ? String(resolvedTeams[0].team_id) : ''))
     } catch (err) {
-      if (!silent) setError(err.message || 'Unable to load faculty dashboard.')
+      if (signal?.aborted) return
+      if (!silent) {
+        const msg =
+          err?.status >= 500 || err?.status === 0 || err?.status === 408
+            ? 'Unable to load faculty data. Please try again.'
+            : err?.message || 'Unable to load faculty data. Please try again.'
+        setError(msg)
+      } else {
+        // Re-throw so useAutoRefresh applies exponential backoff and stops after maxRetries
+        throw err
+      }
     } finally {
-      if (!silent) setLoading(false)
+      if (!silent && !signal?.aborted) setLoading(false)
     }
   }, [user])
 
   useEffect(() => {
-    loadDashboard()
+    const controller = new AbortController()
+    loadDashboard({ signal: controller.signal })
+    return () => controller.abort()
   }, [loadDashboard])
 
-  useAutoRefresh(() => loadDashboard({ silent: true }), {
-    intervalMs: 10000,
-    enabled: Boolean(user) && !decidingApproval && !decidingTitle && !finalAccepting && !clearingAll,
-  })
-
-  const visitsFilterMountRef = useRef(false)
   useEffect(() => {
-    if (!user) return undefined
-    if (!visitsFilterMountRef.current) {
-      visitsFilterMountRef.current = true
-      return undefined
-    }
-    let active = true
-    api.getFacultyVisits(academicYearFilter).then((res) => {
-      if (active && res) setVisitsData(res)
-    }).catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [user, academicYearFilter])
+    if (!user || activeSection !== 'weekly') return undefined
+    const controller = new AbortController()
+    api.getFacultyWeeklyActivities('', { signal: controller.signal })
+      .then((weeklyRes) => {
+        if (!controller.signal.aborted && weeklyRes) setWeeklyData(weeklyRes)
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [user, activeSection])
+
+  useEffect(() => {
+    if (!user || activeSection !== 'visits') return undefined
+    const controller = new AbortController()
+    api.getFacultyVisits(academicYearFilter, { signal: controller.signal })
+      .then((visitsRes) => {
+        if (!controller.signal.aborted && visitsRes) setVisitsData(visitsRes)
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [user, activeSection, academicYearFilter])
+
+  const hasUnlinkedProfile = Boolean(dashboard && !dashboard.faculty_profile)
+
+  useAutoRefresh(({ signal }) => loadDashboard({ silent: true, signal }), {
+    intervalMs: 45000,
+    maxRetries: 3,
+    enabled:
+      Boolean(user) &&
+      activeSection !== 'profile' &&
+      !hasUnlinkedProfile &&
+      !decidingApproval &&
+      !decidingTitle &&
+      !finalAccepting &&
+      !clearingAll,
+  })
 
   const account = dashboard?.account
   const profile = dashboard?.faculty_profile
@@ -885,10 +896,23 @@ export default function FacultyDashboardPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
       {notice && <AlertBanner type="success">{notice}</AlertBanner>}
-      {error && <AlertBanner type="error">{error}</AlertBanner>}
+      {error && (
+        <AlertBanner type="error">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => loadDashboard()}
+              className="rounded-lg bg-red-600 px-3 py-1 text-xs font-bold text-white hover:bg-red-700 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        </AlertBanner>
+      )}
       {dashboard && !profile && (
         <AlertBanner type="warning">
-          Your faculty login account ({account?.username}) is not yet linked to a faculty profile in the directory. Contact the administrator to link your account so assigned teams appear here.
+          Your faculty profile is not linked. Please contact the administrator.
         </AlertBanner>
       )}
 
@@ -935,24 +959,16 @@ export default function FacultyDashboardPage() {
           </div>
         </div>
 
-        {(!profile || profile?.subjects_assigned) && (
+        {profile?.subjects_assigned && (
           <div className="p-5 sm:p-6 space-y-5">
-            {!profile && (
-              <AlertBanner type="info">
-                Your faculty login account is active. No faculty directory profile is linked yet—contact the coordinator if you expect allocated teams.
-              </AlertBanner>
-            )}
-
-            {profile?.subjects_assigned && (
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-700 flex items-start gap-2.5">
-                <BookOpen className="h-4 w-4 text-[#FF6600] shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold text-[#010D47]">Subjects Handled: </span>
-                  {profile.subjects_assigned}
-                  {profile.section ? ` (Section: ${profile.section})` : ''}
-                </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-700 flex items-start gap-2.5">
+              <BookOpen className="h-4 w-4 text-[#FF6600] shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold text-[#010D47]">Subjects Handled: </span>
+                {profile.subjects_assigned}
+                {profile.section ? ` (Section: ${profile.section})` : ''}
               </div>
-            )}
+            </div>
           </div>
         )}
       </div>
@@ -964,10 +980,10 @@ export default function FacultyDashboardPage() {
           </span>
           <div className="flex flex-wrap gap-2">
             {[
-              { key: '', label: `All Years (${yearCounts.all})` },
-              { key: 'Second Year', label: `Second Year · 25CSE (${yearCounts.secondYear})` },
-              { key: 'Third Year', label: `Third Year · 24CSE (${yearCounts.thirdYear})` },
-              ...(yearCounts.unclassified > 0
+              { key: '', label: `All Years (${dashboard ? yearCounts.all : '—'})` },
+              { key: 'Second Year', label: `Second Year · 25CSE (${dashboard ? yearCounts.secondYear : '—'})` },
+              { key: 'Third Year', label: `Third Year · 24CSE (${dashboard ? yearCounts.thirdYear : '—'})` },
+              ...(dashboard && yearCounts.unclassified > 0
                 ? [{ key: 'Unclassified', label: `Unclassified (${yearCounts.unclassified})` }]
                 : []),
             ].map((item) => (

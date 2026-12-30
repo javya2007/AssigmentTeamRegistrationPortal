@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
+import logging
 from math import ceil
 import re
+
+logger = logging.getLogger(__name__)
 
 from fastapi import HTTPException, status
 from sqlalchemy import case, delete, func, or_, select
@@ -786,9 +789,9 @@ def list_faculties(
     }
 
 
-def get_faculty_details(
+def _get_faculty_details_with_model(
     db: Session, faculty_id: int, *, team_size: int | None = None
-) -> FacultyDetailResponse:
+) -> tuple[FacultyDetailResponse, Faculty]:
     fac = (
         db.query(Faculty)
         .options(joinedload(Faculty.subject_allocations))
@@ -798,14 +801,6 @@ def get_faculty_details(
     if fac is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Faculty not found.")
 
-    counts = _compute_faculty_counts_map(db, [fac.id]).get(fac.id, (0, 0, 0))
-    year_counts_map, students_map = _compute_faculty_year_counts_map(db, [fac.id])
-    summary = _serialize_faculty_summary(
-        fac,
-        counts,
-        year_counts=year_counts_map.get(fac.id, (0, 0, 0)),
-        actual_students=students_map.get(fac.id, 0),
-    )
     from app.services.project_title_service import build_project_title_summary
 
     alloc_query = (
@@ -825,6 +820,42 @@ def get_faculty_details(
 
     allocs = alloc_query.order_by(FacultyTeamAllocation.allocated_at.desc()).all()
 
+    if team_size in (2, 3, 4):
+        counts = _compute_faculty_counts_map(db, [fac.id]).get(fac.id, (0, 0, 0))
+        year_counts_map, students_map = _compute_faculty_year_counts_map(db, [fac.id])
+        year_counts = year_counts_map.get(fac.id, (0, 0, 0))
+        actual_students = students_map.get(fac.id, 0)
+    else:
+        c2 = c3 = c4 = ii_cnt = iii_cnt = 0
+        distinct_member_ids: set[int] = set()
+        for a in allocs:
+            t = a.team
+            if t is None:
+                continue
+            if t.team_size == 2:
+                c2 += 1
+            elif t.team_size == 3:
+                c3 += 1
+            elif t.team_size == 4:
+                c4 += 1
+            tn_upper = (t.team_number or "").upper()
+            if tn_upper.startswith("25CSE"):
+                ii_cnt += 1
+            elif tn_upper.startswith("24CSE"):
+                iii_cnt += 1
+            for m in t.members or []:
+                distinct_member_ids.add(m.id)
+        counts = (c2, c3, c4)
+        year_counts = (ii_cnt + iii_cnt, ii_cnt, iii_cnt)
+        actual_students = len(distinct_member_ids)
+
+    summary = _serialize_faculty_summary(
+        fac,
+        counts,
+        year_counts=year_counts,
+        actual_students=actual_students,
+    )
+
     assigned_teams: list[FacultyAllocatedTeamItem] = []
     for alloc in allocs:
         team = alloc.team
@@ -838,8 +869,9 @@ def get_faculty_details(
                 if (team.leader_student_id is not None and m.student_id == team.leader_student_id)
                 or m.is_leader
             ),
-            members_sorted[0],
+            members_sorted[0] if members_sorted else None,
         )
+        yr_label, is_known_yr, yr_note = resolve_team_academic_year(team.team_number)
         assigned_teams.append(
             FacultyAllocatedTeamItem(
                 allocation_id=alloc.id,
@@ -847,11 +879,11 @@ def get_faculty_details(
                 team_number=team.team_number,
                 team_size=team.team_size,
                 group_name=team.group_name,
-                academic_year=resolve_team_academic_year(team.team_number)[0],
-                is_known_academic_year=resolve_team_academic_year(team.team_number)[1],
-                academic_year_note=resolve_team_academic_year(team.team_number)[2],
-                leader_name=leader.student_name,
-                leader_registration_number=leader.registration_number,
+                academic_year=yr_label,
+                is_known_academic_year=is_known_yr,
+                academic_year_note=yr_note,
+                leader_name=leader.student_name if leader else "—",
+                leader_registration_number=leader.registration_number if leader else "—",
                 is_locked=team.is_locked,
                 approval_status=getattr(team, "approval_status", "PENDING") or "PENDING",
                 approved_at=getattr(team, "approved_at", None),
@@ -911,10 +943,20 @@ def get_faculty_details(
             )
         )
 
-    return FacultyDetailResponse(
-        **summary.model_dump(),
-        assigned_teams=assigned_teams,
+    return (
+        FacultyDetailResponse(
+            **summary.model_dump(),
+            assigned_teams=assigned_teams,
+        ),
+        fac,
     )
+
+
+def get_faculty_details(
+    db: Session, faculty_id: int, *, team_size: int | None = None
+) -> FacultyDetailResponse:
+    details, _fac = _get_faculty_details_with_model(db, faculty_id, team_size=team_size)
+    return details
 
 
 def create_faculty(
@@ -2770,46 +2812,56 @@ def _try_auto_link_faculty_account(
     db: Session,
     faculty_account: FacultyAccount,
 ) -> int | None:
-    """Link an unlinked FacultyAccount to an unowned Faculty row when name matches uniquely."""
+    """Link an unlinked FacultyAccount ONLY when normalized email matches a unique unowned Faculty row."""
     if faculty_account.faculty_id is not None:
         return faculty_account.faculty_id
 
-    raw_name = (faculty_account.faculty_name or "").strip().lower()
-    if not raw_name:
+    norm_email = (faculty_account.username or "").strip().lower()
+    if not norm_email or "@" not in norm_email:
+        logger.warning(
+            "FACULTY_PROFILE_NOT_LINKED account_id=%s reason=missing_or_invalid_email",
+            faculty_account.id,
+            extra={"role": "faculty", "error_code": "FACULTY_PROFILE_NOT_LINKED"},
+        )
         return None
 
-    def _strip_title(value: str) -> str:
-        cleaned = value.lower().strip()
-        for prefix in ("dr.", "dr ", "mr.", "mr ", "ms.", "ms ", "mrs.", "mrs ", "prof.", "prof "):
-            if cleaned.startswith(prefix):
-                cleaned = cleaned[len(prefix):].strip()
-        return " ".join(cleaned.replace(".", " ").split())
-
-    target_norm = _strip_title(raw_name)
-    taken_ids = {
-        row[0]
-        for row in db.execute(
-            select(FacultyAccount.faculty_id).where(FacultyAccount.faculty_id.is_not(None))
-        ).all()
-    }
-    candidates = db.query(Faculty).filter(Faculty.status == "Active").all()
-    exact = [f for f in candidates if f.id not in taken_ids and f.name.strip().lower() == raw_name]
-    matched = exact[0] if len(exact) == 1 else None
-    if matched is None and target_norm:
-        norm_matches = [
-            f for f in candidates if f.id not in taken_ids and _strip_title(f.name) == target_norm
+    try:
+        taken_ids = {
+            row[0]
+            for row in db.execute(
+                select(FacultyAccount.faculty_id).where(FacultyAccount.faculty_id.is_not(None))
+            ).all()
+        }
+        email_matches = [
+            f
+            for f in db.query(Faculty)
+            .filter(func.lower(func.trim(Faculty.email)) == norm_email)
+            .all()
+            if f.id not in taken_ids
         ]
-        if len(norm_matches) == 1:
-            matched = norm_matches[0]
+        if len(email_matches) != 1:
+            logger.warning(
+                "FACULTY_PROFILE_NOT_LINKED account_id=%s matches=%s",
+                faculty_account.id,
+                len(email_matches),
+                extra={"role": "faculty", "error_code": "FACULTY_PROFILE_NOT_LINKED"},
+            )
+            return None
 
-    if matched is None:
+        matched = email_matches[0]
+        faculty_account.faculty_id = matched.id
+        faculty_account.faculty_name = matched.name
+        db.commit()
+        db.refresh(faculty_account)
+        return matched.id
+    except Exception:
+        db.rollback()
+        logger.exception(
+            "FACULTY_PROFILE_RESOLUTION_FAILED account_id=%s",
+            faculty_account.id,
+            extra={"role": "faculty", "error_code": "FACULTY_PROFILE_RESOLUTION_FAILED"},
+        )
         return None
-
-    faculty_account.faculty_id = matched.id
-    faculty_account.faculty_name = matched.name
-    db.commit()
-    db.refresh(faculty_account)
-    return matched.id
 
 
 def get_faculty_portal_dashboard(
@@ -2821,6 +2873,11 @@ def get_faculty_portal_dashboard(
     account_item = serialize_faculty_account(faculty_account)
     availability = get_portal_availability(db)
     if faculty_account.faculty_id is None:
+        logger.warning(
+            "FACULTY_PROFILE_NOT_LINKED account_id=%s",
+            faculty_account.id,
+            extra={"role": "faculty", "error_code": "FACULTY_PROFILE_NOT_LINKED"},
+        )
         return FacultyPortalDashboardResponse(
             account=account_item,
             faculty_selection_status=availability.faculty_selection_status,
@@ -2828,30 +2885,38 @@ def get_faculty_portal_dashboard(
             allocated_teams=[],
             evaluations={},
         )
-    details = get_faculty_details(db, faculty_account.faculty_id)
-    fac_row = db.query(Faculty).filter(Faculty.id == faculty_account.faculty_id).first()
-    count_validation = (
-        _compute_faculty_count_validation(db, fac_row, details.assigned_teams)
-        if fac_row is not None
-        else None
-    )
-    team_ids = [t.team_id for t in details.assigned_teams]
-    evaluations: dict[int, TeamEvaluationItem] = {}
-    if team_ids:
-        ev_rows = (
-            db.query(TeamEvaluation)
-            .filter(TeamEvaluation.team_id.in_(team_ids))
-            .all()
+    try:
+        details, fac_row = _get_faculty_details_with_model(db, faculty_account.faculty_id)
+        count_validation = _compute_faculty_count_validation(
+            db, fac_row, details.assigned_teams
         )
-        evaluations = {ev.team_id: _serialize_evaluation(ev) for ev in ev_rows}
-    return FacultyPortalDashboardResponse(
-        account=account_item,
-        faculty_selection_status=availability.faculty_selection_status,
-        faculty_profile=details,
-        allocated_teams=details.assigned_teams,
-        evaluations=evaluations,
-        count_validation=count_validation,
-    )
+        team_ids = [t.team_id for t in details.assigned_teams]
+        evaluations: dict[int, TeamEvaluationItem] = {}
+        if team_ids:
+            ev_rows = (
+                db.query(TeamEvaluation)
+                .filter(TeamEvaluation.team_id.in_(team_ids))
+                .all()
+            )
+            evaluations = {ev.team_id: _serialize_evaluation(ev) for ev in ev_rows}
+        return FacultyPortalDashboardResponse(
+            account=account_item,
+            faculty_selection_status=availability.faculty_selection_status,
+            faculty_profile=details,
+            allocated_teams=details.assigned_teams,
+            evaluations=evaluations,
+            count_validation=count_validation,
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception(
+            "FACULTY_DASHBOARD_QUERY_FAILED account_id=%s faculty_id=%s",
+            faculty_account.id,
+            faculty_account.faculty_id,
+            extra={"role": "faculty", "error_code": "FACULTY_DASHBOARD_QUERY_FAILED"},
+        )
+        raise
 
 
 def final_accept_faculty_teams(

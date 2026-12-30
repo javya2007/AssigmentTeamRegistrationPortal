@@ -155,8 +155,9 @@ async function request(path, options = {}) {
   const expectedRole = options.authRole || resolveExpectedRoleForPath(path)
   const token = isPublicAuthPath(path) ? null : getAuthToken(expectedRole)
 
-  // Deduplicate identical concurrent GET requests so rapid renders/effects share one network call.
-  const dedupeKey = method === 'GET' ? `${url}::${token || ''}` : null
+  // Deduplicate identical concurrent GET requests when no caller-specific AbortSignal is supplied.
+  const dedupeKey =
+    method === 'GET' && !options.signal ? `${url}::${token || ''}` : null
   if (dedupeKey && inflightGetRequests.has(dedupeKey)) {
     return inflightGetRequests.get(dedupeKey)
   }
@@ -836,11 +837,11 @@ export const api = {
         confirm_password: confirmPassword,
       }),
     }),
-  getFacultyPortalMe: () => request('/api/faculty/me'),
-  getFacultyPortalDashboard: () => request('/api/faculty/dashboard'),
-  getFacultyMyTeams: (academicYear = '') => {
+  getFacultyPortalMe: (options = {}) => request('/api/faculty/me', options),
+  getFacultyPortalDashboard: (options = {}) => request('/api/faculty/dashboard', options),
+  getFacultyMyTeams: (academicYear = '', options = {}) => {
     const q = academicYear ? `?academic_year=${encodeURIComponent(academicYear)}` : ''
-    return request(`/api/faculty/my-teams${q}`)
+    return request(`/api/faculty/my-teams${q}`, options)
   },
   approveFacultyTeam: (teamId) =>
     request(`/api/faculty/my-teams/${teamId}/approve`, {
@@ -884,9 +885,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ confirm_text, reason }),
     }),
-  getFacultyWeeklyActivities: (academicYear = '') => {
+  getFacultyWeeklyActivities: (academicYear = '', options = {}) => {
     const qs = academicYear ? `?academic_year=${encodeURIComponent(academicYear)}` : ''
-    return request(`/api/faculty/weekly-activities${qs}`)
+    return request(`/api/faculty/weekly-activities${qs}`, options)
   },
   createFacultyWeeklyActivity: (payload) =>
     request('/api/faculty/weekly-activities', {
@@ -914,9 +915,9 @@ export const api = {
     }),
   getFacultyActivityAttachmentPath: (attachmentId) =>
     `/api/faculty/weekly-activities/attachments/${attachmentId}`,
-  getFacultyVisits: (academicYear = '') => {
+  getFacultyVisits: (academicYear = '', options = {}) => {
     const qs = academicYear ? `?academic_year=${encodeURIComponent(academicYear)}` : ''
-    return request(`/api/faculty/visits${qs}`)
+    return request(`/api/faculty/visits${qs}`, options)
   },
   uploadFacultyVisit: (formData) =>
     request('/api/faculty/visits', {

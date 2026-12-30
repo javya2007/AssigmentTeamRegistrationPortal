@@ -67,7 +67,7 @@ export default function FacultyGuidePage() {
   }, [loadStatus])
 
   useAutoRefresh(() => loadStatus({ silent: true }), {
-    intervalMs: 10000,
+    intervalMs: 30000,
     enabled: !confirmOpen && !submitting,
   })
 

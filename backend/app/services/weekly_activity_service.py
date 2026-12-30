@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, defer, joinedload, selectinload
+
+logger = logging.getLogger(__name__)
 
 from app.models import (
     FacultyAccount,
@@ -129,7 +132,9 @@ def _load_activity_query(db: Session):
     return db.query(WeeklyActivity).options(
         joinedload(WeeklyActivity.team).joinedload(Team.members),
         joinedload(WeeklyActivity.faculty),
-        selectinload(WeeklyActivity.progress_entries).selectinload(WeeklyProgress.attachments),
+        selectinload(WeeklyActivity.progress_entries)
+        .selectinload(WeeklyProgress.attachments)
+        .defer(WeeklyActivityAttachment.file_data),
     )
 
 
@@ -148,12 +153,20 @@ def list_faculty_weekly_activities(
             activities=[],
         )
 
-    rows = (
-        _load_activity_query(db)
-        .filter(WeeklyActivity.faculty_id == faculty_account.faculty_id)
-        .order_by(WeeklyActivity.week_number.desc(), WeeklyActivity.due_date.asc())
-        .all()
-    )
+    try:
+        rows = (
+            _load_activity_query(db)
+            .filter(WeeklyActivity.faculty_id == faculty_account.faculty_id)
+            .order_by(WeeklyActivity.week_number.desc(), WeeklyActivity.due_date.asc())
+            .all()
+        )
+    except Exception:
+        logger.exception(
+            "WEEKLY_ACTIVITY_QUERY_FAILED faculty_id=%s",
+            faculty_account.faculty_id,
+            extra={"role": "faculty", "error_code": "WEEKLY_ACTIVITY_QUERY_FAILED"},
+        )
+        raise
 
     items = [_serialize_activity(r) for r in rows]
     if academic_year and academic_year.strip() and academic_year.strip().lower() != "all years":
