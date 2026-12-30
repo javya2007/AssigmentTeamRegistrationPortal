@@ -42,36 +42,57 @@ export default function TeamMemberDashboardPage() {
   const [guideInfo, setGuideInfo] = useState(null)
   const [activities, setActivities] = useState([])
   const [reviews, setReviews] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loadingTeam, setLoadingTeam] = useState(true)
+  const [loadingActivities, setLoadingActivities] = useState(true)
+  const [loadingReviews, setLoadingReviews] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
 
   const loadMemberDashboard = useCallback(async ({ silent = false } = {}) => {
     if (!silent) {
-      setLoading(true)
+      setLoadingTeam(true)
+      setLoadingActivities(true)
+      setLoadingReviews(true)
       setError('')
     } else {
       setRefreshing(true)
     }
-    try {
-      const [teamRes, guideRes, actRes, revRes] = await Promise.all([
-        api.getMyTeam(),
-        api.getFacultyGuideStatus().catch(() => null),
-        api.getStudentWeeklyActivities().catch(() => []),
-        api.getStudentTeamReviews().catch(() => []),
-      ])
-      setTeamData(teamRes)
-      setGuideInfo(guideRes?.selection || guideRes || null)
-      setActivities(Array.isArray(actRes) ? actRes : [])
-      setReviews(Array.isArray(revRes) ? revRes : Array.isArray(revRes?.reviews) ? revRes.reviews : [])
-    } catch (err) {
-      if (!silent) {
-        setError(err.message || 'Unable to load your team dashboard.')
-      }
-    } finally {
-      if (!silent) setLoading(false)
-      setRefreshing(false)
-    }
+
+    const pTeam = api
+      .getMyTeam()
+      .then((res) => setTeamData(res))
+      .catch((err) => {
+        if (!silent) setError(err.message || 'Unable to load your team details.')
+      })
+      .finally(() => {
+        if (!silent) setLoadingTeam(false)
+      })
+
+    const pGuide = api
+      .getFacultyGuideStatus()
+      .then((res) => setGuideInfo(res?.selection || res || null))
+      .catch(() => {})
+
+    const pAct = api
+      .getStudentWeeklyActivities()
+      .then((res) => setActivities(Array.isArray(res) ? res : []))
+      .catch(() => {})
+      .finally(() => {
+        if (!silent) setLoadingActivities(false)
+      })
+
+    const pRev = api
+      .getStudentTeamReviews()
+      .then((res) =>
+        setReviews(Array.isArray(res) ? res : Array.isArray(res?.reviews) ? res.reviews : [])
+      )
+      .catch(() => {})
+      .finally(() => {
+        if (!silent) setLoadingReviews(false)
+      })
+
+    await Promise.allSettled([pTeam, pGuide, pAct, pRev])
+    setRefreshing(false)
   }, [])
 
   useEffect(() => {
@@ -80,7 +101,7 @@ export default function TeamMemberDashboardPage() {
 
   useAutoRefresh(() => loadMemberDashboard({ silent: true }), { intervalMs: 15000 })
 
-  if (loading && !teamData) {
+  if (loadingTeam && !teamData) {
     return <TeamDetailsSkeleton />
   }
 
@@ -258,7 +279,12 @@ export default function TeamMemberDashboardPage() {
           <span className="text-xs text-slate-500">Submitted by Team Leader</span>
         </div>
 
-        {activities.length === 0 ? (
+        {loadingActivities && activities.length === 0 ? (
+          <div className="space-y-2.5">
+            <div className="skeleton h-16 w-full rounded-2xl" />
+            <div className="skeleton h-16 w-full rounded-2xl" />
+          </div>
+        ) : activities.length === 0 ? (
           <p className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-4 text-xs text-slate-600">
             No weekly activities have been assigned or posted yet.
           </p>
@@ -326,7 +352,11 @@ export default function TeamMemberDashboardPage() {
           Faculty Reviews, Suggestions &amp; Feedback ({reviews.length})
         </h2>
 
-        {reviews.length === 0 ? (
+        {loadingReviews && reviews.length === 0 ? (
+          <div className="space-y-2.5">
+            <div className="skeleton h-14 w-full rounded-2xl" />
+          </div>
+        ) : reviews.length === 0 ? (
           <p className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-4 text-xs text-slate-600">
             No faculty reviews or suggestions have been recorded yet.
           </p>

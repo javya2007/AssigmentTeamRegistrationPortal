@@ -378,15 +378,15 @@ def list_student_weekly_activities(
     db: Session,
     student: Student,
 ) -> list[WeeklyActivityItem]:
-    from app.services.team_service import get_student_team
+    from app.services.team_service import get_student_team_id
 
-    team = get_student_team(db, student.id, student.registration_number)
-    if team is None:
+    team_id = get_student_team_id(db, student.id, student.registration_number)
+    if team_id is None:
         return []
 
     rows = (
         _load_activity_query(db)
-        .filter(WeeklyActivity.team_id == team.id)
+        .filter(WeeklyActivity.team_id == team_id)
         .order_by(WeeklyActivity.week_number.asc(), WeeklyActivity.due_date.asc())
         .all()
     )

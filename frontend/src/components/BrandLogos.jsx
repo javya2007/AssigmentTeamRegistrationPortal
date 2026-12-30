@@ -1,4 +1,5 @@
 import CollegeLogo from './CollegeLogo'
+import deptLogoUrl from '../assets/dept-logo.webp'
 
 export default function BrandLogos({ size = 'md', eager = true }) {
   const collegeHeight = size === 'sm' ? 'h-10 sm:h-12' : 'h-12 sm:h-16'
@@ -11,19 +12,16 @@ export default function BrandLogos({ size = 'md', eager = true }) {
     >
       <CollegeLogo eager={eager} className={`${collegeHeight} w-auto`} />
       <span className="h-9 w-px bg-slate-200" aria-hidden="true" />
-      <picture>
-        <source srcSet="/images/dept-logo.webp" type="image/webp" />
-        <img
-          src="/images/dept-logo.png"
-          alt="Department of CSE Logo"
-          width={44}
-          height={44}
-          loading={eager ? 'eager' : 'lazy'}
-          decoding="async"
-          fetchPriority={eager ? 'high' : 'auto'}
-          className={`${deptHeight} w-auto object-contain`}
-        />
-      </picture>
+      <img
+        src={deptLogoUrl}
+        alt="Department of CSE Logo"
+        width={44}
+        height={44}
+        loading={eager ? 'eager' : 'lazy'}
+        decoding="async"
+        fetchPriority={eager ? 'high' : 'auto'}
+        className={`${deptHeight} w-auto object-contain`}
+      />
     </div>
   )
 }

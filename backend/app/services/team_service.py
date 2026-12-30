@@ -18,6 +18,7 @@ from app.models import (
     Admin,
     AllocationHistory,
     EmailLog,
+    Faculty,
     FacultyTeamAllocation,
     ProjectTitleSubmission,
     Student,
@@ -173,31 +174,56 @@ def serialize_team(team: Team) -> TeamResponse:
     )
 
 
+def get_student_team_id(
+    db: Session,
+    student_id: int,
+    registration_number: str | None = None,
+) -> int | None:
+    """Fast indexed lookup returning only the student's Team.id without eager-loading relationships."""
+    row = (
+        db.query(TeamMember.team_id)
+        .filter(TeamMember.student_id == student_id)
+        .first()
+    )
+    if row is not None:
+        return int(row[0])
+    if registration_number:
+        norm_reg = normalize_reg_no(registration_number)
+        row = (
+            db.query(TeamMember.team_id)
+            .filter(func.upper(func.trim(TeamMember.registration_number)) == norm_reg)
+            .first()
+        )
+        if row is not None:
+            return int(row[0])
+    return None
+
+
 def get_student_team(
     db: Session,
     student_id: int,
     registration_number: str | None = None,
 ) -> Team | None:
-    condition = TeamMember.student_id == student_id
-    if registration_number:
-        norm_reg = normalize_reg_no(registration_number)
-        condition = condition | (
-            func.upper(func.trim(TeamMember.registration_number)) == norm_reg
-        )
-    membership = (
-        db.query(TeamMember)
+    team_id = get_student_team_id(db, student_id, registration_number)
+    if team_id is None:
+        return None
+    return (
+        db.query(Team)
         .options(
-            joinedload(TeamMember.team).selectinload(Team.members).joinedload(TeamMember.student),
-            joinedload(TeamMember.team).joinedload(Team.terms_acceptance),
-            joinedload(TeamMember.team).selectinload(Team.email_logs),
-            joinedload(TeamMember.team).joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
-            joinedload(TeamMember.team).selectinload(Team.title_submissions).joinedload(ProjectTitleSubmission.reviewed_by_faculty),
+            selectinload(Team.members).joinedload(TeamMember.student),
+            joinedload(Team.terms_acceptance),
+            selectinload(Team.email_logs),
+            joinedload(Team.faculty_allocation)
+            .joinedload(FacultyTeamAllocation.faculty)
+            .joinedload(Faculty.account),
+            selectinload(Team.title_submissions).joinedload(
+                ProjectTitleSubmission.reviewed_by_faculty
+            ),
         )
         .populate_existing()
-        .filter(condition)
+        .filter(Team.id == team_id)
         .first()
     )
-    return membership.team if membership is not None else None
 
 
 VALID_GENDERS = ("Male", "Female")

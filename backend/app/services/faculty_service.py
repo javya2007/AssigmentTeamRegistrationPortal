@@ -81,7 +81,17 @@ from app.services.validation import format_cgpa_display, resolve_team_academic_y
 
 
 def _invalidate_faculty_caches() -> None:
-    cache_delete("admin:stats:v2", "faculty:dashboard:v1", "faculty:guide_roster:v1")
+    cache_delete(
+        "admin:stats:v2",
+        "faculty:dashboard:v1",
+        "faculty:guide_roster:v1",
+        "faculty:year_options:II Year:2",
+        "faculty:year_options:II Year:3",
+        "faculty:year_options:II Year:4",
+        "faculty:year_options:III Year:2",
+        "faculty:year_options:III Year:3",
+        "faculty:year_options:III Year:4",
+    )
 
 
 def _compute_faculty_counts_map(
@@ -1967,54 +1977,64 @@ def _get_team_selection_history(db: Session, team_id: int) -> list[FacultySelect
 def _build_year_faculty_options(
     db: Session, academic_year: str, team_size: int
 ) -> list[FacultyGuideOptionItem]:
-    active_faculties = (
-        db.query(Faculty)
-        .filter(
-            Faculty.status == "Active",
-            Faculty.is_eligible_for_selection.is_(True),
-            Faculty.final_accepted_at.is_(None),
-        )
-        .order_by(Faculty.original_serial_number.asc(), Faculty.id.asc())
-        .all()
-    )
-    year_assigned_map = _compute_faculty_year_student_counts(db, academic_year)
-    alloc_counts_rows = (
-        db.query(FacultyTeamAllocation.faculty_id, func.count(FacultyTeamAllocation.id))
-        .group_by(FacultyTeamAllocation.faculty_id)
-        .all()
-    )
-    alloc_map = {int(fid): int(cnt) for fid, cnt in alloc_counts_rows}
+    cache_key = f"faculty:year_options:{academic_year}:{team_size}"
 
-    options: list[FacultyGuideOptionItem] = []
-    for fac in active_faculties:
-        cap = fac.ii_year_capacity if academic_year == "II Year" else fac.iii_year_capacity
-        if cap is None or cap <= 0:
-            continue
-        assigned_students = year_assigned_map.get(fac.id, 0)
-        remaining = max(0, int(cap) - assigned_students)
-        allocated_teams = alloc_map.get(fac.id, 0)
-        max_t = int(fac.max_teams if fac.max_teams is not None else 4)
-        # PHASE 1: Student Portal must never block faculty selection based on allocated student count.
-        can_accommodate = team_size in (2, 3, 4)
-        options.append(
-            FacultyGuideOptionItem(
-                id=fac.id,
-                faculty_code=fac.faculty_code,
-                original_serial_number=fac.original_serial_number,
-                name=fac.name,
-                department=fac.department,
-                designation=fac.designation,
-                academic_year=academic_year,
-                total_capacity=int(cap),
-                assigned_students=assigned_students,
-                max_teams=max_t,
-                allocated_teams=allocated_teams,
-                remaining_slots=remaining,
-                can_accommodate=can_accommodate,
-                is_full=(remaining < 2),
+    def _load() -> list[dict]:
+        active_faculties = (
+            db.query(Faculty)
+            .filter(
+                Faculty.status == "Active",
+                Faculty.is_eligible_for_selection.is_(True),
+                Faculty.final_accepted_at.is_(None),
             )
+            .order_by(Faculty.original_serial_number.asc(), Faculty.id.asc())
+            .all()
         )
-    return options
+        year_assigned_map = _compute_faculty_year_student_counts(db, academic_year)
+        alloc_counts_rows = (
+            db.query(FacultyTeamAllocation.faculty_id, func.count(FacultyTeamAllocation.id))
+            .group_by(FacultyTeamAllocation.faculty_id)
+            .all()
+        )
+        alloc_map = {int(fid): int(cnt) for fid, cnt in alloc_counts_rows}
+
+        items: list[dict] = []
+        for fac in active_faculties:
+            cap = fac.ii_year_capacity if academic_year == "II Year" else fac.iii_year_capacity
+            if cap is None or cap <= 0:
+                continue
+            assigned_students = year_assigned_map.get(fac.id, 0)
+            remaining = max(0, int(cap) - assigned_students)
+            allocated_teams = alloc_map.get(fac.id, 0)
+            max_t = int(fac.max_teams if fac.max_teams is not None else 4)
+            can_accommodate = team_size in (2, 3, 4)
+            items.append(
+                FacultyGuideOptionItem(
+                    id=fac.id,
+                    faculty_code=fac.faculty_code,
+                    original_serial_number=fac.original_serial_number,
+                    name=fac.name,
+                    department=fac.department,
+                    designation=fac.designation,
+                    academic_year=academic_year,
+                    total_capacity=int(cap),
+                    assigned_students=assigned_students,
+                    max_teams=max_t,
+                    allocated_teams=allocated_teams,
+                    remaining_slots=remaining,
+                    can_accommodate=can_accommodate,
+                    is_full=(remaining < 2),
+                ).model_dump()
+            )
+        return items
+
+    raw = cache_get_or_set_json(
+        cache_key,
+        10,
+        _load,
+        validator=lambda d: isinstance(d, list),
+    )
+    return [FacultyGuideOptionItem(**item) for item in raw]
 
 
 def get_student_faculty_guide_status(

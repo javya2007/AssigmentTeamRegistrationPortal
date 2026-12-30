@@ -18,7 +18,7 @@ from app.schemas import (
     ProjectReviewItem,
     TeamReviewsSummaryResponse,
 )
-from app.services.team_service import get_student_team
+from app.services.team_service import get_student_team, get_student_team_id
 
 
 def _serialize_review(rev: ProjectReview) -> ProjectReviewItem:
@@ -167,7 +167,7 @@ def create_faculty_project_review(
 
 
 def list_student_team_reviews(db: Session, student: Student) -> TeamReviewsSummaryResponse:
-    team = get_student_team(db, student.id, student.registration_number)
-    if team is None:
+    team_id = get_student_team_id(db, student.id, student.registration_number)
+    if team_id is None:
         return TeamReviewsSummaryResponse()
-    return _build_team_reviews_summary(db, team.id)
+    return _build_team_reviews_summary(db, team_id)
