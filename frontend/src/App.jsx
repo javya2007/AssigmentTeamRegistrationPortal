@@ -17,6 +17,7 @@ const TeamMembersPage = lazy(() => import('./pages/student/TeamMembersPage'))
 const TeamReviewPage = lazy(() => import('./pages/student/TeamReviewPage'))
 const SubmissionSuccessPage = lazy(() => import('./pages/student/SubmissionSuccessPage'))
 const TeamStatusPage = lazy(() => import('./pages/student/TeamStatusPage'))
+const TeamMemberDashboardPage = lazy(() => import('./pages/student/TeamMemberDashboardPage'))
 const FacultyGuidePage = lazy(() => import('./pages/student/FacultyGuidePage'))
 
 const AdminLoginPage = lazy(() => import('./pages/admin/AdminLoginPage'))
@@ -143,9 +144,31 @@ export default function App() {
               <Route path="/register/terms" element={<Navigate to="/register/review" replace />} />
               <Route path="/terms" element={<Navigate to="/status" replace />} />
               <Route path="/register/success" element={<SubmissionSuccessPage />} />
-              <Route path="/status" element={<TeamStatusPage />} />
-              <Route path="/weekly-activities" element={<TeamStatusPage />} />
-              <Route path="/faculty-guide" element={<FacultyGuidePage />} />
+              <Route path="/member-dashboard" element={<TeamMemberDashboardPage />} />
+              <Route
+                path="/status"
+                element={
+                  <StudentRoute requireLeader>
+                    <TeamStatusPage />
+                  </StudentRoute>
+                }
+              />
+              <Route
+                path="/weekly-activities"
+                element={
+                  <StudentRoute requireLeader>
+                    <TeamStatusPage />
+                  </StudentRoute>
+                }
+              />
+              <Route
+                path="/faculty-guide"
+                element={
+                  <StudentRoute requireLeader>
+                    <FacultyGuidePage />
+                  </StudentRoute>
+                }
+              />
             </Route>
 
             {/* Authenticated Admin Routes (Left Vertical Sidebar Layout) */}

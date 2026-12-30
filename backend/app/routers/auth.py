@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_faculty, get_token_payload
-from app.models import Admin, FacultyAccount, Student, TeamMember
+from app.models import Admin, FacultyAccount, Student, Team, TeamMember
 from app.rate_limit import check_student_login_account_rate_limit, rate_limit
 from app.schemas import (
     AdminLoginRequest,
@@ -25,6 +25,30 @@ from app.services.validation import parse_flexible_dob
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 settings = get_settings()
+
+
+def _resolve_student_team_role(db: Session, student: Student) -> tuple[bool, bool]:
+    """Return (has_submitted_team, is_team_leader) for the authenticated student."""
+    membership = (
+        db.query(TeamMember)
+        .filter(
+            (TeamMember.student_id == student.id)
+            | (
+                func.upper(func.trim(TeamMember.registration_number))
+                == student.registration_number
+            )
+        )
+        .first()
+    )
+    if membership is None:
+        return False, False
+    team = db.query(Team).filter(Team.id == membership.team_id).first()
+    is_leader = bool(
+        membership.is_leader
+        or membership.member_order == 1
+        or (team is not None and team.leader_student_id == student.id)
+    )
+    return True, is_leader
 
 
 def _set_auth_cookie(response: Response, token: str) -> None:
@@ -91,18 +115,7 @@ def student_login(
             detail="Invalid registration number or date of birth.",
         )
 
-    has_team = (
-        db.query(TeamMember.id)
-        .filter(
-            (TeamMember.student_id == student.id)
-            | (
-                func.upper(func.trim(TeamMember.registration_number))
-                == student.registration_number
-            )
-        )
-        .first()
-        is not None
-    )
+    has_team, is_team_leader = _resolve_student_team_role(db, student)
     token = create_access_token(
         subject=student.registration_number,
         role="student",
@@ -118,6 +131,7 @@ def student_login(
             identifier=student.registration_number,
             name=student.name,
             has_submitted_team=has_team,
+            is_team_leader=is_team_leader,
         ),
     }
 
@@ -314,24 +328,14 @@ def get_me(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Student session invalid.",
             )
-        has_team = (
-            db.query(TeamMember.id)
-            .filter(
-                (TeamMember.student_id == student.id)
-                | (
-                    func.upper(func.trim(TeamMember.registration_number))
-                    == student.registration_number
-                )
-            )
-            .first()
-            is not None
-        )
+        has_team, is_team_leader = _resolve_student_team_role(db, student)
         return AuthUserResponse(
             role="student",
             user_id=student.id,
             identifier=student.registration_number,
             name=student.name,
             has_submitted_team=has_team,
+            is_team_leader=is_team_leader,
         )
 
     if role == "admin":

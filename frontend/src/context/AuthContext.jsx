@@ -63,6 +63,7 @@ function writeCachedUser(userObj) {
         identifier: userObj.identifier,
         name: userObj.name,
         has_submitted_team: Boolean(userObj.has_submitted_team),
+        is_team_leader: Boolean(userObj.is_team_leader),
         must_change_password: Boolean(userObj.must_change_password),
       })
     )

@@ -420,3 +420,69 @@ def test_event_scoped_coverage_team_counts_and_reconcile():
             assert rec["processing_jobs"] == 0
         finally:
             email_service.SessionLocal = old_sl
+
+
+def test_team_leader_vs_member_role_permissions_and_auth_me():
+    from fastapi.testclient import TestClient
+    from app.database import get_db
+    from app.dependencies import get_current_student
+    from app.main import app
+    from app.models import Faculty
+    from app.security import create_access_token, hash_secret
+
+    Session = _setup_db()
+    with Session() as db:
+        leader = Student(registration_number="24091A0901", name="Team Lead", date_of_birth=date(2006, 5, 1), password_hash=hash_secret("01/05/2006"), gender="Male", section="A1", year="III Year", email="lead901@rgmcet.edu.in")
+        member = Student(registration_number="24091A0902", name="Team Mem", date_of_birth=date(2006, 5, 2), password_hash=hash_secret("02/05/2006"), gender="Female", section="A1", year="III Year", email="mem902@rgmcet.edu.in")
+        fac = Faculty(faculty_code="FAC901", original_serial_number=91, name="Dr. RBAC", designation="Prof", department="CSE", status="Active", max_teams=5, ii_year_capacity=5, iii_year_capacity=5, is_eligible_for_selection=True)
+        db.add_all([leader, member, fac])
+        db.flush()
+
+        t = Team(team_number="24CSE909", group_name="Group A", team_size=2, leader_student_id=leader.id, approval_status="NOT_SELECTED", is_locked=True)
+        db.add(t)
+        db.flush()
+        db.add_all([
+            TeamMember(team_id=t.id, student_id=leader.id, is_leader=True, member_order=1, student_name=leader.name, registration_number=leader.registration_number, gender="Male", section="A1", mobile_number="9800090901", email=leader.email, group_name="Group A", github_url="https://github.com/r1", linkedin_url="https://linkedin.com/in/r1"),
+            TeamMember(team_id=t.id, student_id=member.id, is_leader=False, member_order=2, student_name=member.name, registration_number=member.registration_number, gender="Female", section="A1", mobile_number="9800090902", email=member.email, group_name="Group A", github_url="https://github.com/r2", linkedin_url="https://linkedin.com/in/r2"),
+        ])
+        from app.models import WeeklyActivity
+        act = WeeklyActivity(team_id=t.id, faculty_id=fac.id, week_number=1, title="Week 1 Task", description="Build API", expected_work="Complete API endpoints", start_date=date(2026, 12, 1), due_date=date(2026, 12, 15))
+        db.add(act)
+        db.commit()
+
+        def _override_db():
+            yield db
+
+        app.dependency_overrides[get_db] = _override_db
+        try:
+            client = TestClient(app)
+
+            # 1. Verify /api/auth/me reports is_team_leader accurately
+            lead_tok = create_access_token(leader.registration_number, "student")
+            mem_tok = create_access_token(member.registration_number, "student")
+
+            me_lead = client.get("/api/auth/me", headers={"Authorization": f"Bearer {lead_tok}"})
+            assert me_lead.status_code == 200
+            assert me_lead.json()["has_submitted_team"] is True
+            assert me_lead.json()["is_team_leader"] is True
+
+            me_mem = client.get("/api/auth/me", headers={"Authorization": f"Bearer {mem_tok}"})
+            assert me_mem.status_code == 200
+            assert me_mem.json()["has_submitted_team"] is True
+            assert me_mem.json()["is_team_leader"] is False
+
+            # 2. Team Member can read team, weekly activities, and reviews
+            app.dependency_overrides[get_current_student] = lambda: member
+            assert client.get("/api/teams/my-team").status_code == 200
+            assert client.get("/api/student/my-team/weekly-activities").status_code == 200
+            assert client.get("/api/student/my-team/reviews").status_code == 200
+
+            # 3. Team Member is blocked (403) from all leader mutations
+            assert client.post("/api/teams/faculty-guide", json={"faculty_id": fac.id, "meeting_confirmed": True}).status_code == 403
+            assert client.post("/api/student/my-team/project-title", json={"title": "Unauthorized Title"}).status_code == 403
+            assert client.put("/api/student/my-team/contact", json={"member_id": 2, "mobile_number": "9876543210", "email": "mem902@rgmcet.edu.in", "github_url": "https://github.com/student902", "linkedin_url": "https://www.linkedin.com/in/student902"}).status_code == 403
+            assert client.post("/api/student/my-team/verify-member", json={"registration_number": "24091A0999"}).status_code == 403
+            assert client.post(f"/api/student/my-team/weekly-activities/{act.id}/progress", json={"status": "COMPLETED", "work_summary": "Unauthorized progress update", "work_completed": "Unauthorized work completed"}).status_code == 403
+        finally:
+            app.dependency_overrides.pop(get_db, None)
+            app.dependency_overrides.pop(get_current_student, None)

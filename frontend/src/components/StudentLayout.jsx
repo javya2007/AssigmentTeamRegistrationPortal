@@ -37,11 +37,13 @@ export default function StudentLayout() {
   }
 
   const navItems = user?.has_submitted_team
-    ? [
-        { to: '/status', label: 'Team Status', icon: CheckCircle2 },
-        { to: '/weekly-activities', label: 'Weekly Activities', icon: ClipboardList },
-        { to: '/faculty-guide', label: 'Faculty Guide', icon: GraduationCap },
-      ]
+    ? user?.is_team_leader
+      ? [
+          { to: '/status', label: 'Team Status', icon: CheckCircle2 },
+          { to: '/weekly-activities', label: 'Weekly Activities', icon: ClipboardList },
+          { to: '/faculty-guide', label: 'Faculty Guide', icon: GraduationCap },
+        ]
+      : [{ to: '/member-dashboard', label: 'Team Member Dashboard', icon: Users }]
     : [
         { to: '/rules', label: 'Rules & Regulations', icon: BookOpenCheck },
         { to: '/register/team-size', label: 'Team Size', icon: UsersRound },
@@ -80,7 +82,9 @@ export default function StudentLayout() {
                 Assignment Team Registration
               </div>
               <div className="text-[11px] font-medium text-[#00FFFF] mt-0.5">
-                Student Portal
+                {user?.has_submitted_team && !user?.is_team_leader
+                  ? 'Team Member (Read-Only)'
+                  : 'Student Portal'}
               </div>
             </div>
           )}

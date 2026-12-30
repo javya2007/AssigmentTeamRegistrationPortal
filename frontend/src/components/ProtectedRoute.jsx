@@ -7,7 +7,7 @@ import { AdminDashboardSkeleton, PageSessionSkeleton } from './Skeletons'
 const DEFAULT_MAINTENANCE_MSG =
   'The Student Portal is currently unavailable. Please contact the administrator or try again later.'
 
-export function StudentRoute({ children, requireNoTeam = false }) {
+export function StudentRoute({ children, requireNoTeam = false, requireLeader = false }) {
   const { user, loading, portalStatus, refreshSession } = useAuth()
   const location = useLocation()
 
@@ -56,7 +56,11 @@ export function StudentRoute({ children, requireNoTeam = false }) {
   }
 
   if (requireNoTeam && user.has_submitted_team) {
-    return <Navigate to="/status" replace />
+    return <Navigate to={user.is_team_leader ? '/status' : '/member-dashboard'} replace />
+  }
+
+  if (requireLeader && user.has_submitted_team && !user.is_team_leader) {
+    return <Navigate to="/member-dashboard" replace />
   }
 
   return children

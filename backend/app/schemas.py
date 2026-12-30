@@ -70,6 +70,7 @@ class AuthUserResponse(BaseModel):
     identifier: str
     name: str
     has_submitted_team: bool = False
+    is_team_leader: bool = False
     must_change_password: bool = False
     faculty_id: int | None = None
 

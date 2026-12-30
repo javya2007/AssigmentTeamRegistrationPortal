@@ -62,7 +62,7 @@ export default function StudentLoginPage() {
     try {
       const loggedUser = await loginStudent(reg, password)
       if (loggedUser.has_submitted_team) {
-        navigate('/status', { replace: true })
+        navigate(loggedUser.is_team_leader ? '/status' : '/member-dashboard', { replace: true })
       } else {
         navigate('/rules', { replace: true })
       }
