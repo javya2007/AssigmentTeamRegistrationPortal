@@ -6,7 +6,12 @@ from app.config import get_settings
 from app.database import SessionLocal
 from app.models import Admin, FacultyAccount, PortalServerConfig, TeamCounter
 from app.security import hash_secret
-from app.services.validation import TEAM_BATCH_COUNTER_KEY, TEAM_BATCH_PREFIX, is_valid_email
+from app.services.validation import (
+    SECOND_YEAR_BATCH_PREFIX,
+    TEAM_BATCH_COUNTER_KEY,
+    TEAM_BATCH_PREFIX,
+    is_valid_email,
+)
 
 settings = get_settings()
 
@@ -15,6 +20,7 @@ def ensure_seed_data(db: Session) -> None:
     """Idempotently seed team counters and the initial administrator account."""
     for group_name, prefix in (
         (TEAM_BATCH_COUNTER_KEY, TEAM_BATCH_PREFIX),
+        (SECOND_YEAR_BATCH_PREFIX, SECOND_YEAR_BATCH_PREFIX),
         ("Group A", "GA"),
         ("Group B", "GB"),
     ):

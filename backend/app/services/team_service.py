@@ -53,23 +53,69 @@ from app.services.validation import (
     normalize_email,
     normalize_mobile,
     normalize_reg_no,
+    resolve_student_batch_prefix,
     resolve_student_group_display,
     resolve_team_academic_year,
     validate_cgpa_value,
 )
 
 
-def _highest_team_batch_seq(db: Session) -> int:
-    """Return the highest numeric suffix currently used by 24CSE### teams."""
+def _highest_team_batch_seq(db: Session, prefix: str = TEAM_BATCH_PREFIX) -> int:
+    """Return the highest numeric suffix currently used by teams matching the given prefix."""
     numbers = db.execute(select(Team.team_number)).scalars().all()
     max_num = 0
+    prefix_upper = prefix.upper()
     for t_num in numbers:
         val = str(t_num or "").strip().upper()
-        if val.startswith(TEAM_BATCH_PREFIX):
-            suffix = val[len(TEAM_BATCH_PREFIX) :]
+        if val.startswith(prefix_upper):
+            suffix = val[len(prefix_upper) :]
             if suffix.isdigit():
                 max_num = max(max_num, int(suffix))
     return max_num
+
+
+def _allocate_next_team_number(db: Session, leader: Student) -> str:
+    """Atomically allocate the next unique team number using the leader's academic-year prefix."""
+    counter_key, prefix = resolve_student_batch_prefix(leader)
+    inc_row = db.execute(
+        text(
+            "UPDATE team_counters "
+            "SET last_number = last_number + 1 "
+            "WHERE group_name = :k "
+            "RETURNING prefix, last_number"
+        ),
+        {"k": counter_key},
+    ).first()
+
+    if inc_row is None:
+        next_num = _highest_team_batch_seq(db, prefix) + 1
+        counter = TeamCounter(
+            group_name=counter_key,
+            prefix=prefix,
+            last_number=next_num,
+        )
+        db.add(counter)
+        db.flush()
+        return f"{prefix}{next_num:03d}"
+
+    row_prefix = str(inc_row[0] or prefix).strip().upper() or prefix
+    next_num = int(inc_row[1])
+    candidate = f"{row_prefix}{next_num:03d}"
+
+    # Guard against stale counter lagging behind existing imported/renamed teams with this prefix.
+    existing = db.execute(
+        select(Team.id).where(func.upper(Team.team_number) == candidate)
+    ).scalar()
+    if existing is not None:
+        next_num = max(next_num, _highest_team_batch_seq(db, row_prefix)) + 1
+        db.execute(
+            text(
+                "UPDATE team_counters SET last_number = :n WHERE group_name = :k"
+            ),
+            {"n": next_num, "k": counter_key},
+        )
+        candidate = f"{row_prefix}{next_num:03d}"
+    return candidate
 
 
 def serialize_team(team: Team) -> TeamResponse:
@@ -565,28 +611,8 @@ def submit_team(
                 )
             team_number = req.team_number
         else:
-            # Atomic SQL increment inside transaction (24CSE001 series)
-            inc_row = db.execute(
-                text(
-                    "UPDATE team_counters "
-                    "SET last_number = last_number + 1 "
-                    "WHERE group_name = :k "
-                    "RETURNING prefix, last_number"
-                ),
-                {"k": TEAM_BATCH_COUNTER_KEY},
-            ).first()
-
-            if inc_row is None:
-                counter = TeamCounter(
-                    group_name=TEAM_BATCH_COUNTER_KEY,
-                    prefix=TEAM_BATCH_PREFIX,
-                    last_number=_highest_team_batch_seq(db) + 1,
-                )
-                db.add(counter)
-                db.flush()
-                team_number = f"{counter.prefix}{counter.last_number:03d}"
-            else:
-                team_number = f"{inc_row[0]}{int(inc_row[1]):03d}"
+            # Atomic SQL increment inside transaction using leader's academic-year prefix (25CSE for II-II, 24CSE for III-II)
+            team_number = _allocate_next_team_number(db, leader)
 
         team = Team(
             team_number=team_number,

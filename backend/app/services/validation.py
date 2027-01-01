@@ -22,12 +22,29 @@ GROUP_PREFIXES: dict[str, str] = {
 
 TEAM_BATCH_COUNTER_KEY = "24CSE"
 TEAM_BATCH_PREFIX = "24CSE"
+SECOND_YEAR_BATCH_PREFIX = "25CSE"
+THIRD_YEAR_BATCH_PREFIX = "24CSE"
 
 TEAM_NUMBER_FORMAT_REGEX = re.compile(r"^[0-9]{2}CSE[0-9]{3,}$")
 TEAM_YEAR_SERIES_MAP: dict[str, str] = {
     "24CSE": "Third Year",
     "25CSE": "Second Year",
 }
+
+
+def resolve_student_batch_prefix(student) -> tuple[str, str]:
+    """Return (counter_key, prefix) for generating a team number based on student's academic year."""
+    year = (getattr(student, "year", None) or "").strip().lower()
+    semester = (getattr(student, "semester", None) or "").strip().upper()
+    if year in ("ii year", "2nd year", "second year", "ii", "2") or semester in ("II-II", "II-I", "2-2", "2-1"):
+        return SECOND_YEAR_BATCH_PREFIX, SECOND_YEAR_BATCH_PREFIX
+    if year in ("iii year", "3rd year", "third year", "iii", "3") or semester in ("III-II", "III-I", "3-2", "3-1"):
+        return THIRD_YEAR_BATCH_PREFIX, THIRD_YEAR_BATCH_PREFIX
+    reg = (getattr(student, "registration_number", None) or "").strip().upper()
+    # Fallback only when year/semester are missing; lateral entry 25095A* belongs to III Year (24CSE)
+    if reg.startswith("25091"):
+        return SECOND_YEAR_BATCH_PREFIX, SECOND_YEAR_BATCH_PREFIX
+    return THIRD_YEAR_BATCH_PREFIX, THIRD_YEAR_BATCH_PREFIX
 
 
 def resolve_team_academic_year(team_number: str | None) -> tuple[str, bool, str | None]:
