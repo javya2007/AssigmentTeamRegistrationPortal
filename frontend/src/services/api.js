@@ -962,6 +962,26 @@ export const api = {
       'Faculty_Approval_Report.xlsx'
     )
   },
+  getFacultyTeamAllocationReport: (filters = {}, options = {}) => {
+    const params = new URLSearchParams()
+    if (filters.academic_year) params.set('academic_year', filters.academic_year)
+    if (filters.faculty_id) params.set('faculty_id', String(filters.faculty_id))
+    if (filters.search) params.set('search', filters.search)
+    const qs = params.toString()
+    return request(`/api/admin/reports/faculty-team-allocations${qs ? `?${qs}` : ''}`, options)
+  },
+  downloadFacultyTeamAllocationReport: (format = 'xlsx', filters = {}) => {
+    const params = new URLSearchParams()
+    params.set('format', format === 'pdf' ? 'pdf' : 'xlsx')
+    if (filters.academic_year) params.set('academic_year', filters.academic_year)
+    if (filters.faculty_id) params.set('faculty_id', String(filters.faculty_id))
+    if (filters.search) params.set('search', filters.search)
+    const ext = format === 'pdf' ? 'pdf' : 'xlsx'
+    return downloadFile(
+      `/api/admin/reports/faculty-team-allocations/export?${params.toString()}`,
+      `Faculty_Wise_Team_Allocation_Report.${ext}`
+    )
+  },
   getFacultyApprovalCoverageTeams: (filters = {}, options = {}) => {
     const params = new URLSearchParams()
     if (filters.bucket) params.set('bucket', filters.bucket)

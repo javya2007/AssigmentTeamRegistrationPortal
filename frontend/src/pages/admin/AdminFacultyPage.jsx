@@ -39,12 +39,16 @@ import {
 const FacultyApprovalReportSection = lazy(() =>
   import('../../components/admin/FacultyApprovalReportSection')
 )
+const FacultyTeamAllocationReportSection = lazy(() =>
+  import('../../components/admin/FacultyTeamAllocationReportSection')
+)
 
 const TABS = [
   { key: 'dashboard', label: 'Faculty Dashboard', icon: Layers },
   { key: 'master', label: 'Faculty Master List', icon: GraduationCap },
   { key: 'allocations', label: 'Team Allocation', icon: ArrowRightLeft },
   { key: 'unallocated', label: 'Unallocated Teams', icon: Users },
+  { key: 'team_alloc_report', label: 'Faculty-Wise Approval Report', icon: FileSpreadsheet },
   { key: 'approval_report', label: 'Faculty Approval Report', icon: FileText },
   { key: 'reports', label: 'Faculty-wise Reports', icon: FileSpreadsheet },
   { key: 'accounts', label: 'Portal Accounts', icon: KeyRound },
@@ -1978,6 +1982,19 @@ export default function AdminFacultyPage() {
             )}
           </div>
         </div>
+      )}
+
+      {/* SECTION: FACULTY-WISE TEAM ALLOCATION REPORT (MERGED CELLS, LAZY-LOADED) */}
+      {activeTab === 'team_alloc_report' && (
+        <Suspense
+          fallback={
+            <div className="portal-card p-6 text-center text-xs text-slate-500">
+              Loading Faculty-Wise Team Allocation Report...
+            </div>
+          }
+        >
+          <FacultyTeamAllocationReportSection />
+        </Suspense>
       )}
 
       {/* SECTION: FACULTY APPROVAL REPORT (LAZY-LOADED, READ-ONLY) */}

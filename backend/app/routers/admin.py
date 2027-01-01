@@ -2096,6 +2096,101 @@ def admin_get_faculty_approval_report_detail(
     )
 
 
+# ---------------------------------------------------------------------------
+# Read-only Faculty-Wise Team Allocation Report (merged cells, Excel & PDF)
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/reports/faculty-team-allocations",
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_get_faculty_team_allocation_report(
+    academic_year: str | None = Query(default=None),
+    faculty_id: int | None = Query(default=None),
+    search: str | None = Query(default=None),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    from app.services.faculty_team_allocation_report_service import (
+        get_faculty_team_allocation_report,
+    )
+
+    return get_faculty_team_allocation_report(
+        db,
+        academic_year=academic_year,
+        faculty_id=faculty_id,
+        search=search,
+    )
+
+
+@router.get(
+    "/reports/faculty-team-allocations/export",
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_reports",
+                settings.RATE_LIMIT_ADMIN_REPORTS_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_export_faculty_team_allocation_report(
+    format: str = Query(default="xlsx"),
+    academic_year: str | None = Query(default=None),
+    faculty_id: int | None = Query(default=None),
+    search: str | None = Query(default=None),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    from app.services.faculty_team_allocation_report_service import (
+        build_faculty_team_allocation_excel,
+        build_faculty_team_allocation_pdf,
+    )
+
+    fmt = (format or "xlsx").strip().lower()
+    if fmt == "pdf":
+        payload = build_faculty_team_allocation_pdf(
+            db,
+            academic_year=academic_year,
+            faculty_id=faculty_id,
+            search=search,
+        )
+        return Response(
+            content=payload,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="Faculty_Wise_Team_Allocation_Report.pdf"',
+                "Cache-Control": "no-store",
+            },
+        )
+    payload = build_faculty_team_allocation_excel(
+        db,
+        academic_year=academic_year,
+        faculty_id=faculty_id,
+        search=search,
+    )
+    return Response(
+        content=payload,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="Faculty_Wise_Team_Allocation_Report.xlsx"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @router.get(
     "/reports/all/zip",
     dependencies=[
